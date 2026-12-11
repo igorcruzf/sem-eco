@@ -79,6 +79,7 @@
           guesserId: null,
           turn: 0,
           submissions: {},
+          ready: {}, // quem já confirmou as dicas na conferência
           clues: [],
           guess: null,
           outcome: null,
@@ -144,8 +145,9 @@
         pid,
         setTimeout(() => {
           const still = this.player(pid);
-          if (still && !this.isOnline(still) && this.phase === 'clues') {
+          if (still && !this.isOnline(still) && (this.phase === 'clues' || this.phase === 'review')) {
             this.checkCluesDone();
+            this.checkReviewDone();
             this.changed();
           }
         }, GRACE_MS + 500)
@@ -203,6 +205,7 @@
       this.round += 1;
       this.number = null;
       this.submissions = {};
+      this.ready = {};
       this.clues = [];
       this.guess = null;
       this.spoken = false;
@@ -248,7 +251,16 @@
         }
       }
       this.clues = shuffle(list);
+      this.ready = {};
       this.phase = 'review';
+    }
+
+    // Vai para o adivinhador só quando todo mundo que dá dica confirmou.
+    checkReviewDone() {
+      if (this.phase !== 'review') return;
+      const givers = this.requiredGivers();
+      if (givers.length === 0) return;
+      if (givers.every((p) => this.ready[p.id])) this.phase = 'guess';
     }
 
     finishRound(guessText) {
@@ -306,6 +318,7 @@
           color: p.color,
           online: this.isOnline(p),
           submitted: ph === 'clues' ? Boolean(this.submissions[p.id]) : false,
+          ready: ph === 'review' ? Boolean(this.ready[p.id]) : false,
         })),
         history: this.history,
       };
@@ -322,6 +335,7 @@
       };
       if (ph === 'review') {
         view.clueCount = this.clues.length;
+        view.meReady = Boolean(this.ready[pid]);
         if (!isGuesser) view.clues = this.clues.map(withAuthor);
       }
       if (ph === 'guess' && isGuesser && this.mode === 'mesa') {
@@ -396,12 +410,14 @@
           if (this.mode === 'mesa' && c.pid !== pid) throw new GameError('Cada um corta a própria dica.');
           c.canceled = !c.canceled;
           c.reason = c.canceled ? 'manual' : null;
+          this.ready = {};
           break;
         }
-        case 'reveal': {
-          if (this.phase === 'guess') return; // outra pessoa já revelou
-          if (this.phase !== 'review' || isGuesser) throw new GameError('Agora não dá pra revelar.');
-          this.phase = 'guess';
+        case 'ready': {
+          if (this.phase !== 'review' || isGuesser) throw new GameError('Agora não dá pra confirmar.');
+          if (body.ready === false) delete this.ready[pid];
+          else this.ready[pid] = true;
+          this.checkReviewDone();
           break;
         }
         case 'guess': {
@@ -471,6 +487,7 @@
             this.turn = idx >= 0 ? idx : Math.min(this.turn, this.players.length - 1);
           }
           this.checkCluesDone();
+          this.checkReviewDone();
           break;
         }
         default:

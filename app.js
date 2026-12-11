@@ -145,7 +145,7 @@
     const g = st.me === st.guesserId;
     if (st.phase === 'pick') return g;
     if (st.phase === 'clues') return !g && !st.myClues;
-    if (st.phase === 'review') return !g;
+    if (st.phase === 'review') return !g && !st.meReady;
     if (st.phase === 'guess') return g;
     return false;
   }
@@ -184,23 +184,49 @@
       </div>`;
   }
 
+  // Quem dá dica e está online, e quantos já deram pronto na conferência.
+  function readyStats(st) {
+    const givers = st.players.filter((p) => p.id !== st.guesserId && p.online);
+    const ready = givers.filter((p) => p.ready);
+    const missing = givers.filter((p) => !p.ready);
+    return { total: givers.length, ready: ready.length, missing };
+  }
+
+  // Botão de pronto individual: só vai para o adivinhador quando todos confirmarem.
+  function readyControl(st, placa) {
+    const g = byId(st, st.guesserId);
+    const r = readyStats(st);
+    const count = `${r.ready} de ${r.total} ${r.total === 1 ? 'pronto' : 'prontos'}`;
+    if (!st.meReady) {
+      return `<button class="btn btn-go ${placa ? 'placa-btn' : 'btn-wide'}" data-action="ready">Pronto</button>
+        <p class="${placa ? 'placa-count' : 'dock-note'}">Vai para ${firstName(g)} quando todo mundo der pronto. ${count}.</p>`;
+    }
+    const others = r.missing.filter((p) => p.id !== st.me).map((p) => h(p.name));
+    const wait = others.length ? `Esperando ${others.join(', ')}` : 'Indo para ' + firstName(g);
+    return placa
+      ? `<span class="placa-wait">${wait}<span class="dots" aria-hidden="true"></span></span><button class="link placa-undo" data-action="unready">Desfazer pronto</button>`
+      : `${waiting(wait)}<p class="dock-note">${count}. <button class="link" data-action="unready">Desfazer pronto</button></p>`;
+  }
+
   function rosterView(st) {
     // Com muita gente, cada pessoa vira uma bolinha com a inicial para não empurrar o jogo para baixo.
     if (st.players.length > 6) {
       const clues = st.phase === 'clues';
+      const review = st.phase === 'review';
       const givers = st.players.filter((p) => p.id !== st.guesserId);
-      const done = givers.filter((p) => p.submitted).length;
+      const done = givers.filter((p) => (review ? p.ready : p.submitted)).length;
+      const ok = (p) => (clues && p.submitted) || (review && p.ready);
       const g = byId(st, st.guesserId);
       return `<div class="roster-compact">
         <ul class="roster mini-list" aria-label="Jogadores">${st.players
           .map((p) => {
             const isG = p.id === st.guesserId;
-            const label = `${p.name}${p.id === st.me ? ' (você)' : ''}${isG ? ', adivinha' : clues ? (p.submitted ? ', pronto' : ', escrevendo') : ''}`;
-            const cls = ['mini', isG ? 'guesser' : '', p.online ? '' : 'off', clues && !isG ? (p.submitted ? 'done' : 'pending') : '', p.id === st.me ? 'me' : ''].filter(Boolean).join(' ');
-            return `<li class="${cls}" title="${h(label)}" aria-label="${h(label)}"><span class="dot" style="--c:${p.color}">${clues && p.submitted ? '✓' : initial(p.name)}</span></li>`;
+            const label = `${p.name}${p.id === st.me ? ' (você)' : ''}${isG ? ', adivinha' : clues ? (p.submitted ? ', pronto' : ', escrevendo') : review ? (p.ready ? ', pronto' : ', conferindo') : ''}`;
+            const cls = ['mini', isG ? 'guesser' : '', p.online ? '' : 'off', (clues || review) && !isG ? (ok(p) ? 'done' : 'pending') : '', p.id === st.me ? 'me' : ''].filter(Boolean).join(' ');
+            return `<li class="${cls}" title="${h(label)}" aria-label="${h(label)}"><span class="dot" style="--c:${p.color}">${ok(p) ? '✓' : initial(p.name)}</span></li>`;
           })
           .join('')}</ul>
-        <p class="roster-note"><b>${firstName(g)}</b> adivinha${clues ? `. ${done} de ${givers.length} dicas prontas` : ''}.</p>
+        <p class="roster-note"><b>${firstName(g)}</b> adivinha${clues ? `. ${done} de ${givers.length} dicas prontas` : review ? `. ${done} de ${givers.length} prontos` : ''}.</p>
       </div>`;
     }
     return `<ul class="roster" aria-label="Jogadores">${st.players
@@ -209,8 +235,9 @@
         let tag = '';
         if (g) tag = 'adivinha';
         else if (st.phase === 'clues') tag = p.submitted ? 'pronto' : 'escrevendo';
+        else if (st.phase === 'review') tag = p.ready ? 'pronto' : 'conferindo';
         const me = p.id === st.me ? ' (você)' : '';
-        return `<li class="who${g ? ' guesser' : ''}${p.online ? '' : ' off'}"><span class="dot" style="--c:${p.color}">${p.submitted ? '✓' : ''}</span>${h(p.name)}${me}${tag ? ` <span class="tag">${tag}</span>` : ''}</li>`;
+        return `<li class="who${g ? ' guesser' : ''}${p.online ? '' : ' off'}"><span class="dot" style="--c:${p.color}">${p.submitted || p.ready ? '✓' : ''}</span>${h(p.name)}${me}${tag ? ` <span class="tag">${tag}</span>` : ''}</li>`;
       })
       .join('')}</ul>`;
   }
@@ -296,7 +323,7 @@
       : `<div class="pw gone"><span class="pw-tag">Você ficou sem dica nesta rodada</span></div>`;
     const bar = editable
       ? `<p class="placa-help">Comparem os celulares. Se a sua for igual ou da mesma família de outra, toque nela para cortar.${cut ? ` <b>${cut} ${cut === 1 ? 'cortada' : 'cortadas'} na mesa.</b>` : ''}</p>
-         <button class="btn btn-go placa-btn" data-action="reveal">Pronto, mostrar para ${firstName(g)}</button>`
+         <div class="placa-ready">${readyControl(st, true)}</div>`
       : `<p class="placa-help">Vire o celular para ${firstName(g)} ler. O palpite é falado em voz alta.</p><span class="placa-wait">Esperando ${firstName(g)}<span class="dots" aria-hidden="true"></span></span>`;
     return `
       <div class="placa-wrap" style="--c:${me.color}">
@@ -459,18 +486,18 @@
           <p class="lead">${st.mode === 'mesa' ? 'A galera está comparando as dicas e cortando as repetidas. Você vai ler nos celulares deles.' : 'O grupo está tirando as dicas repetidas antes de te mostrar.'}</p>
           <div class="block notes">${Array.from({ length: st.clueCount }, (_, i) => `<div class="note blank done" style="--c:#DADDF5;--r:${hashRot('r' + i)}"><span class="txt">?</span></div>`).join('')}</div>
         </section>
-        ${dock(waiting('Quase lá'))}`;
+        ${dock(waiting(`${readyStats(st).ready} de ${readyStats(st).total} prontos`))}`;
     }
     if (st.mode === 'mesa') return placaView(st, true);
     const dead = (st.clues || []).filter((c) => c.canceled).length;
     return `
       <section class="stage">
         <h2>Confiram as dicas</h2>
-        <p class="lead">Iguais ou da mesma família (tipo “pão” e “pãozinho”) se anulam. Toque numa dica para anular ou trazer de volta.</p>
+        <p class="lead">Iguais ou da mesma família (tipo “pão” e “pãozinho”) se anulam. Toque numa dica para anular ou trazer de volta. ${st.clues.length - dead} de ${st.clues.length} vão para ${firstName(g)}.</p>
         <p class="secret-chip">Palavra <b>${h(st.secret)}</b></p>
         <div class="block">${notesView(st, { toggle: true })}</div>
       </section>
-      ${dock(`<button class="btn btn-go btn-wide" data-action="reveal">Mostrar ${st.clues.length - dead} ${st.clues.length - dead === 1 ? 'dica' : 'dicas'} para ${firstName(g)}</button>`)}`;
+      ${dock(readyControl(st, false))}`;
   }
 
   function guessView(st) {
@@ -649,6 +676,10 @@
     }
 
     if (st) {
+      const isReady = st.phase === 'review' && st.meReady;
+      if (S.wasReady && st.phase === 'review' && !st.meReady && !S.selfUnready) toast('Uma dica mudou. Confira e dê pronto de novo.');
+      if (!isReady) S.selfUnready = false;
+      S.wasReady = isReady;
       const need = needsMe(st);
       document.title = need ? '• Sua vez — Sem eco' : `Sala ${st.code} — Sem eco`;
       if (need && !S.lastNeed && navigator.vibrate) navigator.vibrate(35);
@@ -798,10 +829,18 @@
         act('unclue');
         break;
       case 'toggle':
+        S.selfUnready = true; // foi você que mudou: não precisa avisar
         act('toggle', { id: el.dataset.id });
         break;
       case 'next':
         act('next', { round: st.round });
+        break;
+      case 'ready':
+        act('ready', { ready: true });
+        break;
+      case 'unready':
+        S.selfUnready = true;
+        act('ready', { ready: false });
         break;
       case 'judge': {
         const o = el.dataset.outcome;

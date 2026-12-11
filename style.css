@@ -631,6 +631,10 @@ button.pw:active { background: rgba(0, 0, 0, .06); }
 .placa-help b { opacity: 1; }
 .placa-btn { flex: none; min-height: 50px; font-size: 16px; padding: 0 18px; background: var(--ink); color: var(--paper); border-color: var(--ink); box-shadow: 0 4px 0 rgba(0, 0, 0, .35); }
 .placa-wait { font-weight: 700; font-size: 15px; }
+.placa-ready { flex: none; display: grid; justify-items: end; gap: 4px; max-width: 46%; text-align: right; }
+.placa-count { font-size: 13px; font-weight: 600; opacity: .75; }
+.placa-ready .placa-wait { font-size: 14px; }
+.placa-undo { color: var(--ink); text-decoration-color: rgba(22, 26, 58, .4); font-size: 14px; padding: 2px 0; }
 
 .loading { display: grid; place-items: center; min-height: 60dvh; color: var(--on-table-soft); font-weight: 600; }
 

@@ -234,6 +234,15 @@ button { cursor: pointer; }
 }
 .dot { width: 20px; height: 20px; border-radius: 50%; background: var(--c); border: 2px solid var(--ink); flex: none; display: grid; place-items: center; font-size: 11px; color: var(--ink); font-weight: 800; }
 .who.off { opacity: .45; }
+.roster-compact { margin-bottom: 22px; }
+.roster-compact .roster { margin: 0 0 8px; gap: 3px; }
+.mini .dot { width: 24px; height: 24px; font-size: 11px; }
+.mini.pending .dot { opacity: .45; }
+.mini.off .dot { opacity: .3; border-style: dashed; }
+.mini.guesser .dot { box-shadow: 0 0 0 3px var(--paper); }
+.mini.me .dot { outline: 2px solid var(--go); outline-offset: 2px; }
+.roster-note { font-size: 14px; color: var(--on-table-soft); }
+.roster-note b { color: var(--on-table); }
 .who.guesser { background: var(--paper); color: var(--ink); }
 .who .tag { font-size: 12px; font-weight: 700; color: var(--on-table-soft); }
 .who.guesser .tag { color: var(--table); }

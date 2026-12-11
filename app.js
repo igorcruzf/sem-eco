@@ -128,6 +128,8 @@
     S.net = null;
     S.state = null;
     S.offline = false;
+    S.homeMode = 'create';
+    S.drafts.code = '';
     saveSession(null);
     history.replaceState(null, '', basePath);
     render();
@@ -183,6 +185,24 @@
   }
 
   function rosterView(st) {
+    // Com muita gente, cada pessoa vira uma bolinha com a inicial para não empurrar o jogo para baixo.
+    if (st.players.length > 6) {
+      const clues = st.phase === 'clues';
+      const givers = st.players.filter((p) => p.id !== st.guesserId);
+      const done = givers.filter((p) => p.submitted).length;
+      const g = byId(st, st.guesserId);
+      return `<div class="roster-compact">
+        <ul class="roster mini-list" aria-label="Jogadores">${st.players
+          .map((p) => {
+            const isG = p.id === st.guesserId;
+            const label = `${p.name}${p.id === st.me ? ' (você)' : ''}${isG ? ', adivinha' : clues ? (p.submitted ? ', pronto' : ', escrevendo') : ''}`;
+            const cls = ['mini', isG ? 'guesser' : '', p.online ? '' : 'off', clues && !isG ? (p.submitted ? 'done' : 'pending') : '', p.id === st.me ? 'me' : ''].filter(Boolean).join(' ');
+            return `<li class="${cls}" title="${h(label)}" aria-label="${h(label)}"><span class="dot" style="--c:${p.color}">${clues && p.submitted ? '✓' : initial(p.name)}</span></li>`;
+          })
+          .join('')}</ul>
+        <p class="roster-note"><b>${firstName(g)}</b> adivinha${clues ? `. ${done} de ${givers.length} dicas prontas` : ''}.</p>
+      </div>`;
+    }
     return `<ul class="roster" aria-label="Jogadores">${st.players
       .map((p) => {
         const g = p.id === st.guesserId;

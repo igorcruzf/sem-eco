@@ -1,0 +1,13 @@
+{
+  "name": "sem-eco",
+  "version": "1.0.0",
+  "description": "Jogo cooperativo de dicas de uma palavra, para jogar cada um no seu celular.",
+  "main": "dev-server.js",
+  "scripts": {
+    "start": "node dev-server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}

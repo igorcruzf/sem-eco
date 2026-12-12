@@ -646,3 +646,52 @@ button.pw:active { background: rgba(0, 0, 0, .06); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0s !important; transition-duration: .01ms !important; }
 }
+
+/* ---------- voltar para a sala / é você? ---------- */
+
+.resume { margin-bottom: 16px; display: grid; gap: 12px; }
+.resume p { color: var(--ink); font-size: 16px; }
+.hero-claim { padding-top: 24px; }
+.hero-claim .split { margin-top: 24px; }
+
+/* ---------- Igoteca ---------- */
+
+.igoteca-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 22px;
+  color: var(--on-table-soft);
+  font-size: 15px;
+  text-decoration: none;
+}
+.igoteca-link::before { content: '←'; }
+.igoteca-link b { color: var(--on-table); }
+.igoteca-link:hover b { text-decoration: underline; }
+
+/* ---------- pessoas na mesa / votação para tirar alguém ---------- */
+.top-actions { display: flex; gap: 2px; }
+.loading { align-content: center; gap: 18px; text-align: center; }
+.loading p { margin: 0; }
+.loading .btn { width: auto; padding: 0 24px; }
+.sheet-bg { position: fixed; inset: 0; background: rgba(10, 12, 40, .55); z-index: 40; }
+.sheet {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 41;
+  max-width: 560px; margin: 0 auto; max-height: 82dvh; overflow: auto;
+  background: var(--paper); color: var(--ink);
+  border-radius: 22px 22px 0 0; padding: 20px 18px calc(18px + env(safe-area-inset-bottom));
+  box-shadow: 0 -8px 30px rgba(0, 0, 0, .3);
+}
+.sheet.fresh { animation: sheet-up .25s cubic-bezier(.2,.8,.2,1); }
+@keyframes sheet-up { from { transform: translateY(40px); opacity: 0; } }
+.sheet h3 { margin: 0 0 6px; font-size: 22px; }
+.sheet-lead { margin: 0 0 14px; color: var(--ink-soft); font-size: 15px; line-height: 1.4; }
+.kick-list { list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 8px; }
+.kick-list li { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 2px solid var(--paper-edge); border-radius: 14px; }
+.kick-list .dot { flex: none; }
+.kick-name { flex: 1; display: grid; font-weight: 700; }
+.kick-name small { font-weight: 500; color: var(--ink-soft); font-size: 13px; }
+.kick-btn { flex: none; border: 2px solid var(--ink); background: none; color: var(--ink); border-radius: 99px; padding: 8px 12px; font: inherit; font-weight: 700; font-size: 14px; cursor: pointer; }
+.kick-btn.on { background: var(--ink); color: var(--paper); }
+.kick-empty { color: var(--ink-soft); justify-content: center; }
+.sheet .btn-line { width: 100%; color: var(--ink); border-color: var(--ink); background: none; }

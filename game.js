@@ -1,41 +1,21 @@
-// Sem eco — regras do jogo. Roda no navegador de quem cria a sala (e no Node, para testes).
+// Sem eco — regras do jogo.
+//
+// A partida é um log de eventos que todos os celulares têm (biblioteca salas.js). Cada celular
+// aplica os mesmos eventos na mesma ordem com estas regras e chega ao mesmo estado: não existe
+// mais "quem criou a sala" segurando o jogo. Os sorteios usam ctx.random, que é igual em todos.
+//
+// Quem está na sala vem de ctx.roster (entrar, sair, ficar ausente e voltar são eventos da
+// biblioteca). Quem está ausente não precisa dar dica nem confirmar, e perde a vez de adivinhar.
 (function (root) {
   'use strict';
 
   const CARDS_PER_GAME = 13;
   const MIN_PLAYERS = 3;
   const MAX_PLAYERS = 12;
-  const GRACE_MS = 15000;
+  const ROUND_PHASES = ['pick', 'clues', 'review', 'guess'];
   const COLORS = ['#FFD84D', '#7FE3B8', '#FF9CC2', '#8FCBFF', '#FFB36B', '#C7A6FF', '#B6E86A', '#FF8C7A', '#6FE0E8', '#F2C2FF', '#E8D9A0', '#A8F0D8'];
 
-  // ---------- utilidades ----------
-
-  function randomInt(n) {
-    const buf = new Uint32Array(1);
-    globalThis.crypto.getRandomValues(buf);
-    return buf[0] % n;
-  }
-
-  function uid() {
-    const chars = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    return Array.from({ length: 12 }, () => chars[randomInt(chars.length)]).join('');
-  }
-
-  function roomCode() {
-    const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
-    return Array.from({ length: 4 }, () => letters[randomInt(letters.length)]).join('');
-  }
-
-  function shuffle(arr) {
-    const a = arr.slice();
-    for (let i = a.length - 1; i > 0; i--) {
-      const j = randomInt(i + 1);
-      [a[i], a[j]] = [a[j], a[i]];
-    }
-    return a;
-  }
-
-  // Normaliza para comparar dicas: minúsculas, sem acento, só letras/números, plural simples removido.
+  // Normaliza para comparar dicas: minúsculas, sem acento, só letras/números.
   function norm(text) {
     return String(text || '')
       .normalize('NFD')
@@ -44,6 +24,7 @@
       .replace(/[^a-z0-9]/g, '');
   }
 
+  // ... e plural simples removido.
   function stem(text) {
     let n = norm(text);
     if (n.length > 4 && (n.endsWith('oes') || n.endsWith('aes'))) n = n.slice(0, -3) + 'ao';
@@ -52,452 +33,414 @@
     return n;
   }
 
-  const cleanName = (name) => String(name || '').replace(/\s+/g, ' ').trim().slice(0, 18);
   const cleanClue = (text) => String(text || '').replace(/\s+/g, ' ').trim().slice(0, 28);
 
   class GameError extends Error {}
 
-  // ---------- sala ----------
+  /** Ações que só valem na rodada em que foram feitas (levam `round`). */
+  const IN_ROUND = ['pick', 'clue', 'unclue', 'toggle', 'ready', 'guess', 'judge', 'pass', 'override'];
+  const fail = (msg) => {
+    throw new GameError(msg);
+  };
 
-  class Room {
-    constructor(words, data) {
-      this.words = words;
-      this.onChange = () => {};
-      this.timers = new Map();
-      Object.assign(
-        this,
-        {
-          code: roomCode(),
+  // ---------- consultas ----------
+
+  const present = (ctx) => ctx.roster.present();
+  const isHost = (ctx, pid) => {
+    const host = ctx.roster.host();
+    return Boolean(host && host.id === pid);
+  };
+  const secretWord = (st) => (st.card && st.number ? st.card[st.number - 1] : null);
+
+  // Quem precisa dar dica (e confirmar): todo mundo participando, menos quem adivinha.
+  function requiredGivers(st, roster) {
+    return roster.present().filter((p) => p.id !== st.guesserId);
+  }
+
+  // ---------- passos do jogo ----------
+
+  function startGame(st, words, ctx) {
+    const pool = ctx.shuffle(words);
+    st.deck = [];
+    for (let i = 0; i < CARDS_PER_GAME; i++) st.deck.push(pool.slice(i * 5, i * 5 + 5));
+    st.success = 0;
+    st.lost = 0;
+    st.round = 0;
+    st.history = [];
+    const people = present(ctx);
+    st.guesserId = people[ctx.randomInt(people.length)].id;
+    startRound(st, ctx, true);
+  }
+
+  // A vez passa para o próximo, na ordem de chegada, que está participando.
+  function nextGuesser(st, ctx, keepCurrent) {
+    const people = present(ctx);
+    if (!people.length) return st.guesserId;
+    const current = ctx.roster.get(st.guesserId);
+    if (keepCurrent && current && !current.left && !current.away) return current.id;
+    const from = current ? current.order : -1;
+    const after = people.find((p) => p.order > from);
+    return (after || people[0]).id;
+  }
+
+  function startRound(st, ctx, keepCurrent) {
+    st.card = st.deck.shift();
+    st.round += 1;
+    st.number = null;
+    st.submissions = {};
+    st.ready = {};
+    st.clues = [];
+    st.guess = null;
+    st.spoken = false;
+    st.outcome = null;
+    st.autoOutcome = null;
+    st.guesserId = nextGuesser(st, ctx, keepCurrent);
+    // Com 3 pessoas, cada um dá duas dicas. Fixado no começo da rodada.
+    st.perPlayer = present(ctx).length === 3 ? 2 : 1;
+    st.phase = 'pick';
+  }
+
+  // A carta da rodada volta para o monte e a vez passa adiante.
+  function skipTurn(st, ctx) {
+    st.deck.unshift(st.card);
+    st.round -= 1;
+    startRound(st, ctx, false);
+  }
+
+  function checkCluesDone(st, ctx) {
+    if (st.phase !== 'clues') return;
+    const givers = requiredGivers(st, ctx.roster);
+    if (givers.length && givers.every((p) => st.submissions[p.id])) buildReview(st, ctx);
+  }
+
+  function buildReview(st, ctx) {
+    const secret = stem(secretWord(st));
+    const list = [];
+    for (const p of ctx.roster.list) {
+      (st.submissions[p.id] || []).forEach((text, i) => list.push({ id: `${st.round}-${p.id}-${i}`, pid: p.id, text, canceled: false, reason: null }));
+    }
+    // No modo mesa o grupo decide sozinho, comparando os celulares.
+    if (st.mode === 'online') {
+      const counts = new Map();
+      for (const c of list) counts.set(stem(c.text), (counts.get(stem(c.text)) || 0) + 1);
+      for (const c of list) {
+        const s = stem(c.text);
+        if (!s) {
+          c.canceled = true;
+          c.reason = 'vazia';
+        } else if (s === secret || (s.length >= 4 && secret.length >= 4 && (s.includes(secret) || secret.includes(s)))) {
+          c.canceled = true;
+          c.reason = 'secreta';
+        } else if (counts.get(s) > 1) {
+          c.canceled = true;
+          c.reason = 'repetida';
+        }
+      }
+    }
+    st.clues = ctx.shuffle(list);
+    st.ready = {};
+    st.phase = 'review';
+  }
+
+  // Vai para quem adivinha só quando todo mundo que deu dica confirmou.
+  function checkReviewDone(st, ctx) {
+    if (st.phase !== 'review') return;
+    const givers = requiredGivers(st, ctx.roster);
+    if (givers.length && givers.every((p) => st.ready[p.id])) st.phase = 'guess';
+  }
+
+  function finishRound(st, guessText) {
+    st.guess = guessText;
+    if (guessText === null) st.autoOutcome = 'skip';
+    else st.autoOutcome = stem(guessText) === stem(secretWord(st)) ? 'correct' : 'wrong';
+    st.outcome = st.autoOutcome;
+    st.phase = 'result';
+  }
+
+  function applyOutcome(st, ctx) {
+    const g = ctx.roster.get(st.guesserId);
+    const entry = { word: secretWord(st), guess: st.guess, outcome: st.outcome, guesser: g ? g.name : '?', burned: null };
+    if (st.outcome === 'correct') {
+      st.success += 1;
+    } else if (st.outcome === 'skip') {
+      st.lost += 1;
+    } else {
+      st.lost += 1;
+      if (st.deck.length > 0) {
+        st.deck.shift();
+        st.lost += 1;
+        entry.burned = true;
+      } else if (st.success > 0) {
+        st.success -= 1;
+        st.lost += 1;
+        entry.burned = 'success';
+      }
+    }
+    st.history.push(entry);
+  }
+
+  // Alguém saiu ou ficou ausente: o jogo não pode ficar esperando por essa pessoa.
+  function onSomeoneGone(st, ctx, pid, left) {
+    const inRound = ROUND_PHASES.includes(st.phase);
+    if (inRound && pid === st.guesserId) {
+      // Saiu de vez: pula. Ausente: só pula sozinho enquanto escolhe o número (ninguém fez nada
+      // ainda); nas outras fases quem dá dica continua e o grupo decide se pula.
+      if (left || st.phase === 'pick') {
+        if (present(ctx).length) skipTurn(st, ctx);
+        return;
+      }
+    }
+    if (left) {
+      delete st.submissions[pid];
+      delete st.ready[pid];
+    }
+    checkCluesDone(st, ctx);
+    checkReviewDone(st, ctx);
+  }
+
+  // ---------- definição para a biblioteca de salas ----------
+
+  function definition(words) {
+    return {
+      id: 'sem-eco',
+      // suba quando mudar o resultado de algum evento (celulares com versões diferentes divergiriam)
+      version: 1,
+      maxPlayers: MAX_PLAYERS,
+
+      setup(options) {
+        return {
           // 'mesa': cada um mostra o celular e o grupo corta as dicas na mão. 'online': tudo pelo app.
-          mode: 'mesa',
-          players: [],
-          hostId: null,
+          mode: options && options.mode === 'online' ? 'online' : 'mesa',
+          colors: {},
           phase: 'lobby',
           deck: [],
           card: null,
           number: null,
           guesserId: null,
-          turn: 0,
           submissions: {},
-          ready: {}, // quem já confirmou as dicas na conferência
+          ready: {},
           clues: [],
           guess: null,
+          spoken: false,
           outcome: null,
           autoOutcome: null,
+          perPlayer: 1,
           success: 0,
           lost: 0,
           round: 0,
           history: [],
-        },
-        data || {}
-      );
-      // depois de restaurar, ninguém está conectado até reconectar
-      for (const p of this.players) {
-        p.online = 0;
-        p.offlineSince = Date.now();
-      }
-    }
+        };
+      },
 
-    toJSON() {
-      const { words, onChange, timers, ...rest } = this;
-      void words; void onChange; void timers;
-      return rest;
-    }
+      apply(st, ev, ctx) {
+        const pid = ev.by;
+        const isGuesser = pid === st.guesserId;
+        const d = ev.data || {};
+        // Ação feita olhando uma rodada que já acabou (celular atrasado ou sem rede) não pode cair
+        // na rodada seguinte: toda ação de rodada diz de qual rodada ela é.
+        if (IN_ROUND.includes(ev.type) && d.round !== st.round) fail('Essa rodada já passou.');
 
-    // ---- jogadores ----
-
-    player(id) {
-      return this.players.find((p) => p.id === id);
-    }
-
-    join(name, pid) {
-      if (pid && this.player(pid)) return pid;
-      name = cleanName(name);
-      if (!name) throw new GameError('Escreva seu nome.');
-      if (this.players.length >= MAX_PLAYERS) throw new GameError('Essa sala está cheia.');
-      if (this.players.some((p) => p.name.toLowerCase() === name.toLowerCase())) throw new GameError('Já tem alguém com esse nome na sala.');
-      const used = new Set(this.players.map((p) => p.color));
-      const color = COLORS.find((c) => !used.has(c)) || COLORS[this.players.length % COLORS.length];
-      const p = { id: uid(), name, color, online: 0, offlineSince: null };
-      this.players.push(p);
-      if (!this.hostId) this.hostId = p.id;
-      this.changed();
-      return p.id;
-    }
-
-    connect(pid) {
-      const p = this.player(pid);
-      if (!p) return;
-      p.online += 1;
-      p.offlineSince = null;
-      this.changed();
-    }
-
-    disconnect(pid) {
-      const p = this.player(pid);
-      if (!p) return;
-      p.online = Math.max(0, p.online - 1);
-      if (p.online === 0) p.offlineSince = Date.now();
-      this.changed();
-      // Só para de esperar a dica de quem caiu se não voltar logo
-      clearTimeout(this.timers.get(pid));
-      this.timers.set(
-        pid,
-        setTimeout(() => {
-          const still = this.player(pid);
-          if (still && !this.isOnline(still) && (this.phase === 'clues' || this.phase === 'review')) {
-            this.checkCluesDone();
-            this.checkReviewDone();
-            this.changed();
+        switch (ev.type) {
+          // ---- quem está na sala (eventos da biblioteca) ----
+          case '$join': {
+            if (!st.colors[pid]) {
+              const used = new Set(Object.values(st.colors));
+              st.colors[pid] = COLORS.find((c) => !used.has(c)) || COLORS[Object.keys(st.colors).length % COLORS.length];
+            }
+            return;
           }
-        }, GRACE_MS + 500)
-      );
-    }
+          case '$leave':
+            return onSomeoneGone(st, ctx, d.player, true);
+          case '$away':
+            return onSomeoneGone(st, ctx, d.player, false);
+          case '$back':
+          case '$rename':
+            return;
 
-    isOnline(p) {
-      return Boolean(p && p.online > 0);
-    }
-
-    isPresent(p) {
-      return this.isOnline(p) || Boolean(p && p.offlineSince && Date.now() - p.offlineSince < GRACE_MS);
-    }
-
-    changed() {
-      this.onChange();
-    }
-
-    // ---- jogo ----
-
-    cluesPerPlayer() {
-      return this.players.length === 3 ? 2 : 1;
-    }
-
-    requiredGivers() {
-      return this.players.filter((p) => p.id !== this.guesserId && this.isPresent(p));
-    }
-
-    startGame() {
-      const pool = shuffle(this.words);
-      this.deck = [];
-      for (let i = 0; i < CARDS_PER_GAME; i++) this.deck.push(pool.slice(i * 5, i * 5 + 5));
-      this.success = 0;
-      this.lost = 0;
-      this.round = 0;
-      this.history = [];
-      this.turn = randomInt(this.players.length);
-      this.startRound(true);
-    }
-
-    nextGuesser(keepCurrent) {
-      const n = this.players.length;
-      for (let step = keepCurrent ? 0 : 1; step <= n; step++) {
-        const idx = (this.turn + step) % n;
-        if (this.isOnline(this.players[idx]) || step === n) {
-          this.turn = idx;
-          return this.players[idx].id;
-        }
-      }
-      return this.players[0].id;
-    }
-
-    startRound(keepCurrent) {
-      this.card = this.deck.shift();
-      this.round += 1;
-      this.number = null;
-      this.submissions = {};
-      this.ready = {};
-      this.clues = [];
-      this.guess = null;
-      this.spoken = false;
-      this.outcome = null;
-      this.autoOutcome = null;
-      this.guesserId = this.nextGuesser(keepCurrent);
-      this.phase = 'pick';
-    }
-
-    secretWord() {
-      return this.card && this.number ? this.card[this.number - 1] : null;
-    }
-
-    checkCluesDone() {
-      if (this.phase !== 'clues') return;
-      const givers = this.requiredGivers();
-      if (givers.length === 0) return;
-      if (givers.every((p) => this.submissions[p.id])) this.buildReview();
-    }
-
-    buildReview() {
-      const secret = stem(this.secretWord());
-      const list = [];
-      for (const p of this.players) {
-        for (const text of this.submissions[p.id] || []) list.push({ id: uid(), pid: p.id, text, canceled: false, reason: null });
-      }
-      // No modo mesa o grupo decide sozinho, comparando os celulares.
-      if (this.mode === 'online') {
-        const counts = new Map();
-        for (const c of list) counts.set(stem(c.text), (counts.get(stem(c.text)) || 0) + 1);
-        for (const c of list) {
-          const s = stem(c.text);
-          if (!s) {
-            c.canceled = true;
-            c.reason = 'vazia';
-          } else if (s === secret || (s.length >= 4 && secret.length >= 4 && (s.includes(secret) || secret.includes(s)))) {
-            c.canceled = true;
-            c.reason = 'secreta';
-          } else if (counts.get(s) > 1) {
-            c.canceled = true;
-            c.reason = 'repetida';
+          // ---- partida ----
+          case 'start':
+          case 'restart': {
+            if (!isHost(ctx, pid)) fail('Quem começa é quem organiza a sala.');
+            if (!['lobby', 'end'].includes(st.phase)) fail('A partida já está rolando.');
+            if (present(ctx).length < MIN_PLAYERS) fail(`Precisa de pelo menos ${MIN_PLAYERS} pessoas.`);
+            if (words.length < CARDS_PER_GAME * 5) fail('Faltam palavras no baralho.');
+            return startGame(st, words, ctx);
           }
-        }
-      }
-      this.clues = shuffle(list);
-      this.ready = {};
-      this.phase = 'review';
-    }
-
-    // Vai para o adivinhador só quando todo mundo que dá dica confirmou.
-    checkReviewDone() {
-      if (this.phase !== 'review') return;
-      const givers = this.requiredGivers();
-      if (givers.length === 0) return;
-      if (givers.every((p) => this.ready[p.id])) this.phase = 'guess';
-    }
-
-    finishRound(guessText) {
-      this.guess = guessText;
-      if (guessText === null) this.autoOutcome = 'skip';
-      else this.autoOutcome = stem(guessText) === stem(this.secretWord()) ? 'correct' : 'wrong';
-      this.outcome = this.autoOutcome;
-      this.phase = 'result';
-    }
-
-    applyOutcome() {
-      const g = this.player(this.guesserId);
-      const entry = { word: this.secretWord(), guess: this.guess, outcome: this.outcome, guesser: g ? g.name : '?', burned: null };
-      if (this.outcome === 'correct') {
-        this.success += 1;
-      } else if (this.outcome === 'skip') {
-        this.lost += 1;
-      } else {
-        this.lost += 1;
-        if (this.deck.length > 0) {
-          this.deck.shift();
-          this.lost += 1;
-          entry.burned = true;
-        } else if (this.success > 0) {
-          this.success -= 1;
-          this.lost += 1;
-          entry.burned = 'success';
-        }
-      }
-      this.history.push(entry);
-    }
-
-    // ---- visão personalizada (o adivinhador nunca recebe a palavra) ----
-
-    viewFor(pid) {
-      const isGuesser = pid === this.guesserId;
-      const ph = this.phase;
-      const view = {
-        code: this.code,
-        me: pid,
-        hostId: this.hostId,
-        phase: ph,
-        mode: this.mode,
-        minPlayers: MIN_PLAYERS,
-        total: CARDS_PER_GAME,
-        round: this.round,
-        deckLeft: this.deck.length,
-        success: this.success,
-        lost: this.lost,
-        guesserId: this.guesserId,
-        perPlayer: this.cluesPerPlayer(),
-        players: this.players.map((p) => ({
-          id: p.id,
-          name: p.name,
-          color: p.color,
-          online: this.isOnline(p),
-          submitted: ph === 'clues' ? Boolean(this.submissions[p.id]) : false,
-          ready: ph === 'review' ? Boolean(this.ready[p.id]) : false,
-        })),
-        history: this.history,
-      };
-      if (ph === 'lobby' || ph === 'end') return view;
-
-      view.card = this.card && (!isGuesser || ph === 'result') ? this.card : null;
-      view.number = this.number;
-      view.secret = !isGuesser || ph === 'result' ? this.secretWord() : null;
-      if (ph === 'clues' && !isGuesser) view.myClues = this.submissions[pid] || null;
-
-      const withAuthor = (c) => {
-        const p = this.player(c.pid);
-        return { ...c, author: p ? p.name : '?' };
-      };
-      if (ph === 'review') {
-        view.clueCount = this.clues.length;
-        view.meReady = Boolean(this.ready[pid]);
-        if (!isGuesser) view.clues = this.clues.map(withAuthor);
-      }
-      if (ph === 'guess' && isGuesser && this.mode === 'mesa') {
-        // na mesa o adivinhador lê as dicas nos celulares dos outros
-        view.clueCount = this.clues.length;
-        view.aliveCount = this.clues.filter((c) => !c.canceled).length;
-      } else if (ph === 'guess') {
-        view.clues = this.clues.map((c) => {
-          const full = withAuthor(c);
-          return isGuesser && c.canceled ? { ...full, text: null, reason: null } : full;
-        });
-      }
-      if (ph === 'result') {
-        view.clues = this.clues.map(withAuthor);
-        view.guess = this.guess;
-        view.spoken = Boolean(this.spoken);
-        view.outcome = this.outcome;
-        view.autoOutcome = this.autoOutcome;
-      }
-      return view;
-    }
-
-    // ---- ações ----
-
-    act(pid, body) {
-      const me = this.player(pid);
-      if (!me) throw new GameError('Você não está nesta sala.');
-      const isHost = pid === this.hostId;
-      const isGuesser = pid === this.guesserId;
-
-      switch (body.type) {
-        case 'start':
-        case 'restart': {
-          if (!isHost) throw new GameError('Só quem criou a sala pode começar.');
-          if (!['lobby', 'end'].includes(this.phase)) throw new GameError('A partida já está rolando.');
-          if (this.players.filter((p) => this.isOnline(p)).length < MIN_PLAYERS) throw new GameError(`Precisa de pelo menos ${MIN_PLAYERS} pessoas.`);
-          this.startGame();
-          break;
-        }
-        case 'setMode': {
-          if (!isHost) throw new GameError('Só quem criou a sala muda o modo.');
-          if (!['lobby', 'end'].includes(this.phase)) throw new GameError('Dá para mudar o modo só entre partidas.');
-          this.mode = body.mode === 'online' ? 'online' : 'mesa';
-          break;
-        }
-        case 'pick': {
-          if (this.phase !== 'pick' || !isGuesser) throw new GameError('Não é sua vez de escolher.');
-          const n = Number(body.number);
-          if (!Number.isInteger(n) || n < 1 || n > 5) throw new GameError('Escolha um número de 1 a 5.');
-          this.number = n;
-          this.phase = 'clues';
-          break;
-        }
-        case 'clue': {
-          if (this.phase !== 'clues' || isGuesser) throw new GameError('Agora não dá pra mandar dica.');
-          const texts = (Array.isArray(body.texts) ? body.texts : []).map(cleanClue);
-          if (texts.length !== this.cluesPerPlayer() || texts.some((t) => !t)) throw new GameError('Preencha sua dica.');
-          if (texts.some((t) => /\s/.test(t))) throw new GameError('Cada dica precisa ser uma palavra só.');
-          this.submissions[pid] = texts;
-          this.checkCluesDone();
-          break;
-        }
-        case 'unclue': {
-          if (this.phase !== 'clues' || isGuesser) throw new GameError('Agora não dá pra editar.');
-          delete this.submissions[pid];
-          break;
-        }
-        case 'toggle': {
-          if (this.phase !== 'review' || isGuesser) throw new GameError('Agora não dá pra mexer nas dicas.');
-          const c = this.clues.find((x) => x.id === body.id);
-          if (!c) throw new GameError('Dica não encontrada.');
-          if (this.mode === 'mesa' && c.pid !== pid) throw new GameError('Cada um corta a própria dica.');
-          c.canceled = !c.canceled;
-          c.reason = c.canceled ? 'manual' : null;
-          this.ready = {};
-          break;
-        }
-        case 'ready': {
-          if (this.phase !== 'review' || isGuesser) throw new GameError('Agora não dá pra confirmar.');
-          if (body.ready === false) delete this.ready[pid];
-          else this.ready[pid] = true;
-          this.checkReviewDone();
-          break;
-        }
-        case 'guess': {
-          if (this.phase !== 'guess' || !isGuesser) throw new GameError('Não é sua vez de chutar.');
-          const text = cleanClue(body.text);
-          if (!text) throw new GameError('Escreva seu palpite.');
-          if (!this.clues.some((c) => !c.canceled)) throw new GameError('Sem dicas válidas: só dá pra passar.');
-          this.finishRound(text);
-          break;
-        }
-        case 'judge': {
-          // Modo mesa: o palpite é falado em voz alta e a pessoa só marca o resultado.
-          if (this.phase !== 'guess' || this.mode !== 'mesa') throw new GameError('Agora não dá pra marcar o resultado.');
-          if (!isGuesser) throw new GameError('Quem marca é quem está adivinhando.');
-          const outcome = ['correct', 'wrong', 'skip'].includes(body.outcome) ? body.outcome : null;
-          if (!outcome) throw new GameError('Resultado inválido.');
-          if (outcome !== 'skip' && !this.clues.some((c) => !c.canceled)) throw new GameError('Sem dicas válidas: só dá pra passar.');
-          this.guess = null;
-          this.spoken = outcome !== 'skip';
-          this.autoOutcome = outcome;
-          this.outcome = outcome;
-          this.phase = 'result';
-          break;
-        }
-        case 'pass': {
-          if (this.phase !== 'guess' || !isGuesser) throw new GameError('Não é sua vez.');
-          this.finishRound(null);
-          break;
-        }
-        case 'override': {
-          if (this.phase !== 'result' || this.autoOutcome === 'skip') throw new GameError('Nada para corrigir.');
-          if (isGuesser) throw new GameError('Quem decide são os outros jogadores.');
-          this.outcome = this.outcome === 'correct' ? 'wrong' : 'correct';
-          break;
-        }
-        case 'next': {
-          if (body.round && (body.round !== this.round || this.phase !== 'result')) return; // outra pessoa já avançou
-          if (this.phase !== 'result') throw new GameError('A rodada ainda não acabou.');
-          this.applyOutcome();
-          if (this.deck.length === 0) {
-            this.phase = 'end';
-            this.card = null;
-          } else {
-            this.startRound(false);
+          case 'setMode': {
+            if (!isHost(ctx, pid)) fail('Só quem organiza a sala muda o modo.');
+            if (!['lobby', 'end'].includes(st.phase)) fail('Dá para mudar o modo só entre partidas.');
+            st.mode = d.mode === 'online' ? 'online' : 'mesa';
+            return;
           }
-          break;
-        }
-        case 'skipTurn': {
-          if (!isHost) throw new GameError('Só quem criou a sala pode pular a vez.');
-          if (!['pick', 'clues', 'review', 'guess'].includes(this.phase)) throw new GameError('Nada para pular.');
-          this.deck.unshift(this.card);
-          this.round -= 1;
-          this.startRound(false);
-          break;
-        }
-        case 'leave': {
-          if (isHost) throw new GameError('Quem criou a sala encerra a sala.');
-          const wasGuesser = isGuesser && !['lobby', 'end'].includes(this.phase);
-          this.players = this.players.filter((p) => p.id !== pid);
-          if (wasGuesser) {
-            this.turn = this.turn % this.players.length;
-            this.deck.unshift(this.card);
-            this.round -= 1;
-            this.startRound(true);
-          } else {
-            const idx = this.players.findIndex((p) => p.id === this.guesserId);
-            this.turn = idx >= 0 ? idx : Math.min(this.turn, this.players.length - 1);
+          case 'pick': {
+            if (st.phase !== 'pick' || !isGuesser) fail('Não é sua vez de escolher.');
+            const n = Number(d.number);
+            if (!Number.isInteger(n) || n < 1 || n > 5) fail('Escolha um número de 1 a 5.');
+            st.number = n;
+            st.phase = 'clues';
+            return checkCluesDone(st, ctx);
           }
-          this.checkCluesDone();
-          this.checkReviewDone();
-          break;
+          case 'clue': {
+            if (st.phase !== 'clues' || isGuesser) fail('Agora não dá pra mandar dica.');
+            const texts = (Array.isArray(d.texts) ? d.texts : []).map(cleanClue);
+            if (texts.length !== st.perPlayer || texts.some((t) => !t)) fail('Preencha sua dica.');
+            if (texts.some((t) => /\s/.test(t))) fail('Cada dica precisa ser uma palavra só.');
+            st.submissions[pid] = texts;
+            return checkCluesDone(st, ctx);
+          }
+          case 'unclue': {
+            if (st.phase !== 'clues' || isGuesser) fail('Agora não dá pra editar.');
+            delete st.submissions[pid];
+            return;
+          }
+          case 'toggle': {
+            if (st.phase !== 'review' || isGuesser) fail('Agora não dá pra mexer nas dicas.');
+            const c = st.clues.find((x) => x.id === d.id);
+            if (!c) fail('Dica não encontrada.');
+            if (st.mode === 'mesa' && c.pid !== pid) fail('Cada um corta a própria dica.');
+            if (typeof d.canceled !== 'boolean') fail('Diga se a dica fica ou sai.');
+            // Estado desejado, não "inverter": duas pessoas cortando a mesma dica não a trazem de volta.
+            if (c.canceled === d.canceled) return;
+            c.canceled = d.canceled;
+            c.reason = c.canceled ? 'manual' : null;
+            st.ready = {};
+            return;
+          }
+          case 'ready': {
+            if (st.phase !== 'review' || isGuesser) fail('Agora não dá pra confirmar.');
+            if (d.ready === false) delete st.ready[pid];
+            else st.ready[pid] = true;
+            return checkReviewDone(st, ctx);
+          }
+          case 'guess': {
+            if (st.phase !== 'guess' || !isGuesser) fail('Não é sua vez de chutar.');
+            const text = cleanClue(d.text);
+            if (!text) fail('Escreva seu palpite.');
+            if (!st.clues.some((c) => !c.canceled)) fail('Sem dicas válidas: só dá pra passar.');
+            return finishRound(st, text);
+          }
+          case 'judge': {
+            // Modo mesa: o palpite é falado em voz alta e a pessoa só marca o resultado.
+            if (st.phase !== 'guess' || st.mode !== 'mesa') fail('Agora não dá pra marcar o resultado.');
+            if (!isGuesser) fail('Quem marca é quem está adivinhando.');
+            const outcome = ['correct', 'wrong', 'skip'].includes(d.outcome) ? d.outcome : null;
+            if (!outcome) fail('Resultado inválido.');
+            if (outcome !== 'skip' && !st.clues.some((c) => !c.canceled)) fail('Sem dicas válidas: só dá pra passar.');
+            st.guess = null;
+            st.spoken = outcome !== 'skip';
+            st.autoOutcome = outcome;
+            st.outcome = outcome;
+            st.phase = 'result';
+            return;
+          }
+          case 'pass': {
+            if (st.phase !== 'guess' || !isGuesser) fail('Não é sua vez.');
+            return finishRound(st, null);
+          }
+          case 'override': {
+            if (st.phase !== 'result' || st.autoOutcome === 'skip') fail('Nada para corrigir.');
+            if (isGuesser) fail('Quem decide são os outros jogadores.');
+            if (d.outcome !== 'correct' && d.outcome !== 'wrong') fail('Resultado inválido.');
+            st.outcome = d.outcome; // estado desejado: dois toques ao mesmo tempo não se desfazem
+            return;
+          }
+          case 'next': {
+            // Duas pessoas tocaram ao mesmo tempo: a segunda não pula outra carta.
+            if (st.phase !== 'result' || (d.round && d.round !== st.round)) fail('Essa rodada já passou.');
+            applyOutcome(st, ctx);
+            if (st.deck.length === 0) {
+              st.phase = 'end';
+              st.card = null;
+            } else {
+              startRound(st, ctx, false);
+            }
+            return;
+          }
+          case 'skipTurn': {
+            if (!ROUND_PHASES.includes(st.phase)) fail('Nada para pular.');
+            if (d.round && d.round !== st.round) fail('Essa vez já foi pulada.');
+            const g = ctx.roster.get(st.guesserId);
+            const gone = !g || g.left || g.away;
+            if (!isHost(ctx, pid) && !gone && !isGuesser) fail('Só quem organiza a sala pode pular a vez.');
+            return skipTurn(st, ctx);
+          }
+          default:
+            fail('Ação desconhecida.');
         }
-        default:
-          throw new GameError('Ação desconhecida.');
-      }
-      this.changed();
-    }
+      },
+    };
   }
 
-  const api = { Room, GameError, roomCode, CARDS_PER_GAME, MIN_PLAYERS };
+  // ---------- visão de cada jogador (o adivinhador nunca vê a palavra na tela) ----------
+
+  function viewFor(st, pid, roster, isOnline) {
+    const isGuesser = pid === st.guesserId;
+    const ph = st.phase;
+    const host = roster.host();
+    const required = new Set(requiredGivers(st, roster).map((p) => p.id));
+    const view = {
+      me: pid,
+      hostId: host ? host.id : null,
+      phase: ph,
+      mode: st.mode,
+      minPlayers: MIN_PLAYERS,
+      total: CARDS_PER_GAME,
+      round: st.round,
+      deckLeft: st.deck.length,
+      success: st.success,
+      lost: st.lost,
+      guesserId: st.guesserId,
+      perPlayer: st.perPlayer,
+      players: roster.active().map((p) => ({
+        id: p.id,
+        name: p.name,
+        color: st.colors[p.id] || COLORS[0],
+        online: isOnline(p.id),
+        away: p.away,
+        // precisa dar dica / confirmar nesta fase
+        required: required.has(p.id),
+        submitted: ph === 'clues' ? Boolean(st.submissions[p.id]) : false,
+        ready: ph === 'review' ? Boolean(st.ready[p.id]) : false,
+      })),
+      history: st.history,
+    };
+    if (ph === 'lobby' || ph === 'end') return view;
+
+    view.card = st.card && (!isGuesser || ph === 'result') ? st.card : null;
+    view.number = st.number;
+    view.secret = !isGuesser || ph === 'result' ? secretWord(st) : null;
+    if (ph === 'clues' && !isGuesser) view.myClues = st.submissions[pid] || null;
+
+    const withAuthor = (c) => {
+      const p = roster.get(c.pid);
+      return { ...c, author: p ? p.name : '?' };
+    };
+    if (ph === 'review') {
+      view.clueCount = st.clues.length;
+      view.meReady = Boolean(st.ready[pid]);
+      if (!isGuesser) view.clues = st.clues.map(withAuthor);
+    }
+    if (ph === 'guess' && isGuesser && st.mode === 'mesa') {
+      // na mesa o adivinhador lê as dicas nos celulares dos outros
+      view.clueCount = st.clues.length;
+      view.aliveCount = st.clues.filter((c) => !c.canceled).length;
+    } else if (ph === 'guess') {
+      view.clues = st.clues.map((c) => {
+        const full = withAuthor(c);
+        return isGuesser && c.canceled ? { ...full, text: null, reason: null } : full;
+      });
+    }
+    if (ph === 'result') {
+      view.clues = st.clues.map(withAuthor);
+      view.guess = st.guess;
+      view.spoken = Boolean(st.spoken);
+      view.outcome = st.outcome;
+      view.autoOutcome = st.autoOutcome;
+    }
+    return view;
+  }
+
+  const api = { definition, viewFor, GameError, stem, CARDS_PER_GAME, MIN_PLAYERS, MAX_PLAYERS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SemEcoGame = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -12,12 +12,18 @@ Jogo cooperativo de palavras para jogar em grupo, presencialmente, cada pessoa n
 
 ## Como funciona
 
-Site 100% estático (GitHub Pages). Quem cria a sala hospeda a partida no próprio navegador; os outros celulares se conectam direto nele via WebRTC ([PeerJS](https://peerjs.com/), usando o servidor público de sinalização deles). Por isso **quem criou a sala precisa deixar a página aberta** durante o jogo. Se essa pessoa recarregar a página, a sala volta sozinha.
+Site 100% estático (GitHub Pages). A partida não mora em nenhum celular específico: é um log de eventos que todos os aparelhos da sala guardam e trocam entre si pela [biblioteca de salas da Igoteca](https://github.com/igorcruzf/academia_boardgame_backend) (`vendor/salas.js`), usando o retransmissor da Igoteca e dois brokers MQTT públicos ao mesmo tempo. Por isso:
+
+- **fechar a aba ou o navegador não tira ninguém do jogo**: abrindo o site de novo aparece "Voltar para a sala";
+- entrar com o mesmo nome em outro celular pergunta "é você?" e continua de onde parou;
+- quem organiza pode sair: a próxima pessoa que chegou assume;
+- quem some por mais de um minuto fica "ausente" e o jogo não fica esperando por essa pessoa;
+- em **Pessoas**, a mesa pode votar para tirar alguém: sai com os votos de metade da mesa (pelo menos 2).
 
 | Arquivo | O que faz |
 |---|---|
 | `game.js` | Regras, placar e o que cada jogador pode ver |
-| `net.js` | Conexão entre os celulares |
+| `vendor/salas.js` | Biblioteca de salas (cópia de `lib/dist/salas.js` do repositório do backend) |
 | `app.js` | Telas |
 | `words.js` | Banco de palavras (edite à vontade) |
 

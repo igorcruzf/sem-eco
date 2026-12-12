@@ -4,7 +4,8 @@
   "description": "Jogo cooperativo de dicas de uma palavra, para jogar cada um no seu celular.",
   "main": "dev-server.js",
   "scripts": {
-    "start": "node dev-server.js"
+    "start": "node dev-server.js",
+    "test": "node --test test/game.test.js"
   },
   "engines": {
     "node": ">=18"

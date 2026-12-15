@@ -77,6 +77,8 @@
   }
 
   const basePath = location.pathname.replace(/index\.html$/, '');
+  const passaBtn = (id) => (window.Mesa ? Mesa.botaoPassa(id, 'kick-btn') : ''); // "Passar a organização", só para quem organiza
+  const trocaBtn = (cls) => (window.Mesa ? Mesa.botao(cls) : ''); // "Trocar de jogo"
   const inviteUrl = (code) => `${location.origin}${basePath}?sala=${code}`;
 
   function act(type, data) {
@@ -113,6 +115,7 @@
     S.room = room;
     S.joining = joining || null;
     room.subscribe(onRoomChange);
+    if (window.Mesa) Mesa.conecta(GAME.id, room, { convite: inviteUrl(room.code) });
     room.start().catch((e) => {
       if (S.room === room) goHome('', e.message);
     });
@@ -123,6 +126,7 @@
   }
 
   function closeRoom() {
+    if (window.Mesa) Mesa.desconecta();
     if (S.room) S.room.close();
     S.room = null;
     S.state = null;
@@ -171,8 +175,8 @@
     render();
   }
 
-  function createRoom(name, mode) {
-    const room = openRoom(Salas.newCode());
+  function createRoom(name, mode, code = Salas.newCode()) {
+    const room = openRoom(code);
     S.creating = true; // criar = dois eventos (sala + entrar); não reage ao primeiro sozinho
     try {
       room.create(name, { mode });
@@ -473,7 +477,7 @@
         <h2>Chame a galera</h2>
         <p class="lead">Quem for jogar entra pelo link ou digita o código no site. Se alguém fechar o app, é só abrir de novo: volta para a mesma sala.</p>
         <div class="code-tiles" aria-label="Código da sala ${st.code.split('').join(' ')}">${st.code.split('').map((c) => `<span>${c}</span>`).join('')}</div>
-        <div class="block"><button class="btn btn-line" data-action="share">Enviar convite</button></div>
+        <div class="block convite"><button class="btn btn-line" data-action="share">Convidar</button>${trocaBtn('btn btn-line')}</div>
         <div class="block">
           <p class="section-title">Como vão jogar</p>
           ${isHost ? modePicker(st.mode, 'setMode') : `<p class="mode-line"><b>${MODES[st.mode].name}.</b> ${MODES[st.mode].desc}</p>`}
@@ -670,6 +674,7 @@
         <ol class="history">${st.history
           .map((e) => `<li><span class="hw">${h(e.word)}</span><span class="hm">${h(e.guesser)}${e.guess ? `: “${h(e.guess)}”` : ''}${e.burned ? ' (levou mais uma carta)' : ''}</span><span class="ho ${e.outcome}">${OL[e.outcome]}</span></li>`)
           .join('')}</ol>
+        <div class="block troca">${trocaBtn('btn btn-line')}</div>
       </section>
       ${dock(isHost ? `<button class="btn btn-go btn-wide" data-action="restart">Jogar de novo</button>` : waiting(`Esperando ${firstName(host)} começar outra`))}`;
   }
@@ -739,7 +744,7 @@
               <li>
                 <span class="dot" style="--c:${p.color}">${initial(p.name)}</span>
                 <span class="kick-name">${h(p.name)}${status ? `<small>${status}</small>` : ''}${k.votes ? `<small>${k.votes} de ${k.needed} votos para sair</small>` : ''}</span>
-                <button class="kick-btn${k.mine ? ' on' : ''}" data-action="kick" data-id="${h(p.id)}" data-vote="${!k.mine}">${k.mine ? 'Desfazer voto' : 'Votar para tirar'}</button>
+                <button class="kick-btn${k.mine ? ' on' : ''}" data-action="kick" data-id="${h(p.id)}" data-vote="${!k.mine}">${k.mine ? 'Desfazer voto' : 'Votar para tirar'}</button>${passaBtn(p.id)}
               </li>`;
           }).join('') : '<li class="kick-empty">Só você por aqui.</li>'}
         </ul>
@@ -909,6 +914,7 @@
         if (S.homeMode === 'join') $app.querySelector('[data-draft="code"]').focus();
         break;
       case 'share': {
+        if (window.Mesa && Mesa.convite()) return;
         const url = inviteUrl(st.code);
         if (navigator.share) {
           try { await navigator.share({ title: 'Sem eco', text: `Bora jogar? Sala ${st.code}`, url }); return; } catch { /* cancelado */ }
@@ -1058,5 +1064,10 @@
   // Abriu pelo link da sala (ou recarregou): se este celular já está nela, volta direto.
   const urlCode = Salas.normalizeCode(params.get('sala') || '');
   if (urlCode && Salas.recentRooms(GAME.id).some((r) => r.code === urlCode && r.playerId)) openRoom(urlCode);
-  else render();
+  // Senão, a turma pode ter vindo de outro jogo da Igoteca: entra direto na sala nova (mesa.js).
+  else if (!window.Mesa || !Mesa.recebe(GAME.id, {
+    cria: (nome, code) => createRoom(nome, S.createMode, code),
+    entra: (nome, code) => openRoom(code, { name: nome }),
+    erro: goHome,
+  })) render();
 })();

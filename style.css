@@ -687,7 +687,7 @@ button.pw:active { background: rgba(0, 0, 0, .06); }
 .sheet h3 { margin: 0 0 6px; font-size: 22px; }
 .sheet-lead { margin: 0 0 14px; color: var(--ink-soft); font-size: 15px; line-height: 1.4; }
 .kick-list { list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 8px; }
-.kick-list li { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 2px solid var(--paper-edge); border-radius: 14px; }
+.kick-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; border: 2px solid var(--paper-edge); border-radius: 14px; }
 .kick-list .dot { flex: none; }
 .kick-name { flex: 1; display: grid; font-weight: 700; }
 .kick-name small { font-weight: 500; color: var(--ink-soft); font-size: 13px; }
@@ -712,3 +712,8 @@ dialog.ask-dialog::backdrop { background: rgba(10, 14, 50, 0.7); }
 .ask-msg { margin: 0 0 18px; font-size: 18px; line-height: 1.4; }
 .ask-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .ask-actions .btn { width: 100%; padding: 0 12px; }
+
+/* convidar e trocar de jogo, lado a lado */
+.convite { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.convite .btn { width: 100%; margin: 0; }
+.troca .btn { width: 100%; }

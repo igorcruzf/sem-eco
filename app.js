@@ -15,6 +15,7 @@
     end: { ask: 'Encerrar a partida agora? Carta pela metade não conta.' },
     key: (st) => `${st.phase}:${st.round}:${st.guesserId}:${st.myClues ? 'sent' : ''}`,
     home: homeView,
+    rules,
     screen: gameView,
     notice: noticeView,
     needsMe,
@@ -251,6 +252,19 @@
 
   // ---------- telas ----------
 
+  /** As regras: na tela inicial e na aba "Mesa", no meio da partida, onde todo mundo já entrou na sala. */
+  function rules(home) {
+    return `
+      <ol class="steps">
+        ${home ? '<li>Cada pessoa abre o site no próprio celular e entra na mesma sala. Precisa de 3 ou mais.</li>' : ''}
+        <li>Na sua vez, você escolhe um número de 1 a 5 sem ver a carta. Os outros veem as palavras e qual você escolheu.</li>
+        <li>Cada um escreve uma dica de uma palavra só, em segredo. Com 3 pessoas, cada um escreve duas.</li>
+        <li>Todo mundo vira o celular na horizontal e compara as dicas. As iguais ou da mesma família são cortadas. Se vocês escolheram “Tudo online”, o app corta sozinho.</li>
+        <li>Quem adivinha olha só as dicas que sobraram e dá um palpite. Errar custa duas cartas; passar custa uma.</li>
+        <li>São 13 cartas. O placar final é quantas vocês acertaram juntos.</li>
+      </ol>`;
+  }
+
   function homeView() {
     return `
       <header class="hero">
@@ -260,17 +274,7 @@
       </header>
       ${resumeBox()}
       ${homeForm(`<div class="field"><span>Como vão jogar</span>${modePicker(S.createMode, 'createMode')}</div>`)}
-      <details class="howto">
-        <summary>Como se joga</summary>
-        <ol class="steps">
-          <li>Cada pessoa abre o site no próprio celular e entra na mesma sala. Precisa de 3 ou mais.</li>
-          <li>Na sua vez, você escolhe um número de 1 a 5 sem ver a carta. Os outros veem as palavras e qual você escolheu.</li>
-          <li>Cada um escreve uma dica de uma palavra só, em segredo. Com 3 pessoas, cada um escreve duas.</li>
-          <li>Todo mundo vira o celular na horizontal e compara as dicas. As iguais ou da mesma família são cortadas.</li>
-          <li>Quem adivinha olha só as dicas que sobraram e dá um palpite. Errar custa duas cartas; passar custa uma.</li>
-          <li>São 13 cartas. O placar final é quantas vocês acertaram juntos.</li>
-        </ol>
-      </details>
+      <details class="howto"><summary>Como se joga</summary>${rules(true)}</details>
       <a class="igoteca-link" href="https://igorcruzf.github.io/">Mais jogos na <b>Igoteca</b></a>`;
   }
 

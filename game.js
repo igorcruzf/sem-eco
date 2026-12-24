@@ -12,6 +12,7 @@
   const CARDS_PER_GAME = 13;
   const MIN_PLAYERS = 3;
   const MAX_PLAYERS = 12;
+  const RULES = 2;
   const ROUND_PHASES = ['pick', 'clues', 'review', 'guess'];
   const COLORS = ['#FFD84D', '#7FE3B8', '#FF9CC2', '#8FCBFF', '#FFB36B', '#C7A6FF', '#B6E86A', '#FF8C7A', '#6FE0E8', '#F2C2FF', '#E8D9A0', '#A8F0D8'];
 
@@ -37,11 +38,15 @@
 
   class GameError extends Error {}
 
-  /** Ações que só valem na rodada em que foram feitas (levam `round`). */
-  const IN_ROUND = ['pick', 'clue', 'unclue', 'toggle', 'ready', 'guess', 'judge', 'pass', 'override'];
   const fail = (msg) => {
     throw new GameError(msg);
   };
+
+  /** Fase nova. O `step` sobe junto, e o que foi tocado olhando a fase de antes não vale mais. */
+  function go(st, phase) {
+    st.phase = phase;
+    st.step += 1;
+  }
 
   // ---------- consultas ----------
 
@@ -67,6 +72,7 @@
     st.lost = 0;
     st.round = 0;
     st.history = [];
+    st.early = false;
     const people = present(ctx);
     st.guesserId = people[ctx.randomInt(people.length)].id;
     startRound(st, ctx, true);
@@ -97,7 +103,7 @@
     st.guesserId = nextGuesser(st, ctx, keepCurrent);
     // Com 3 pessoas, cada um dá duas dicas. Fixado no começo da rodada.
     st.perPlayer = present(ctx).length === 3 ? 2 : 1;
-    st.phase = 'pick';
+    go(st, 'pick');
   }
 
   // A carta da rodada volta para o monte e a vez passa adiante.
@@ -139,14 +145,14 @@
     }
     st.clues = ctx.shuffle(list);
     st.ready = {};
-    st.phase = 'review';
+    go(st, 'review');
   }
 
   // Vai para quem adivinha só quando todo mundo que deu dica confirmou.
   function checkReviewDone(st, ctx) {
     if (st.phase !== 'review') return;
     const givers = requiredGivers(st, ctx.roster);
-    if (givers.length && givers.every((p) => st.ready[p.id])) st.phase = 'guess';
+    if (givers.length && givers.every((p) => st.ready[p.id])) go(st, 'guess');
   }
 
   function finishRound(st, guessText) {
@@ -154,7 +160,7 @@
     if (guessText === null) st.autoOutcome = 'skip';
     else st.autoOutcome = stem(guessText) === stem(secretWord(st)) ? 'correct' : 'wrong';
     st.outcome = st.autoOutcome;
-    st.phase = 'result';
+    go(st, 'result');
   }
 
   function applyOutcome(st, ctx) {
@@ -200,11 +206,19 @@
 
   // ---------- definição para a biblioteca de salas ----------
 
+  /** Um número que muda quando a lista de palavras muda. */
+  function bankPrint(words) {
+    let h = 0;
+    for (const w of words) for (let i = 0; i < w.length; i++) h = (h * 31 + w.charCodeAt(i)) >>> 0;
+    return h % 100000;
+  }
+
   function definition(words) {
     return {
       id: 'sem-eco',
-      // suba quando mudar o resultado de algum evento (celulares com versões diferentes divergiriam)
-      version: 1,
+      // suba RULES quando mudar o resultado de algum evento (celulares com versões diferentes
+      // divergiriam). Mudar as palavras também muda a versão, sozinho.
+      version: RULES * 100000 + bankPrint(words),
       maxPlayers: MAX_PLAYERS,
 
       setup(options) {
@@ -213,6 +227,7 @@
           mode: options && options.mode === 'online' ? 'online' : 'mesa',
           colors: {},
           phase: 'lobby',
+          step: 0,
           deck: [],
           card: null,
           number: null,
@@ -229,6 +244,7 @@
           lost: 0,
           round: 0,
           history: [],
+          early: false, // encerrada antes de acabarem as cartas
         };
       },
 
@@ -236,9 +252,8 @@
         const pid = ev.by;
         const isGuesser = pid === st.guesserId;
         const d = ev.data || {};
-        // Ação feita olhando uma rodada que já acabou (celular atrasado ou sem rede) não pode cair
-        // na rodada seguinte: toda ação de rodada diz de qual rodada ela é.
-        if (IN_ROUND.includes(ev.type) && d.round !== st.round) fail('Essa rodada já passou.');
+        // Toque de um celular atrasado, ou de duas pessoas ao mesmo tempo, não cai na fase seguinte.
+        if (!ev.type.startsWith('$') && d.step !== st.step) fail('Essa fase já passou.');
 
         switch (ev.type) {
           // ---- quem está na sala (eventos da biblioteca) ----
@@ -277,7 +292,7 @@
             const n = Number(d.number);
             if (!Number.isInteger(n) || n < 1 || n > 5) fail('Escolha um número de 1 a 5.');
             st.number = n;
-            st.phase = 'clues';
+            go(st, 'clues');
             return checkCluesDone(st, ctx);
           }
           case 'clue': {
@@ -330,8 +345,7 @@
             st.spoken = outcome !== 'skip';
             st.autoOutcome = outcome;
             st.outcome = outcome;
-            st.phase = 'result';
-            return;
+            return go(st, 'result');
           }
           case 'pass': {
             if (st.phase !== 'guess' || !isGuesser) fail('Não é sua vez.');
@@ -345,24 +359,28 @@
             return;
           }
           case 'next': {
-            // Duas pessoas tocaram ao mesmo tempo: a segunda não pula outra carta.
-            if (st.phase !== 'result' || (d.round && d.round !== st.round)) fail('Essa rodada já passou.');
+            if (st.phase !== 'result') fail('Essa rodada já passou.');
             applyOutcome(st, ctx);
-            if (st.deck.length === 0) {
-              st.phase = 'end';
-              st.card = null;
-            } else {
-              startRound(st, ctx, false);
-            }
-            return;
+            if (st.deck.length) return startRound(st, ctx, false);
+            st.card = null;
+            return go(st, 'end');
           }
           case 'skipTurn': {
             if (!ROUND_PHASES.includes(st.phase)) fail('Nada para pular.');
-            if (d.round && d.round !== st.round) fail('Essa vez já foi pulada.');
             const g = ctx.roster.get(st.guesserId);
             const gone = !g || g.left || g.away;
             if (!isHost(ctx, pid) && !gone && !isGuesser) fail('Só quem organiza a sala pode pular a vez.');
             return skipTurn(st, ctx);
+          }
+          case 'finish': {
+            // Encerrar antes: a carta em andamento não conta, a menos que o resultado dela já esteja na tela.
+            if (!isHost(ctx, pid)) fail('Só quem organiza a sala encerra a partida.');
+            const halfway = ROUND_PHASES.includes(st.phase);
+            if (st.phase === 'result') applyOutcome(st, ctx);
+            else if (!halfway) fail('Não tem partida rolando.');
+            st.early = halfway || st.deck.length > 0;
+            st.card = null;
+            return go(st, 'end');
           }
           default:
             fail('Ação desconhecida.');
@@ -382,6 +400,7 @@
       me: pid,
       hostId: host ? host.id : null,
       phase: ph,
+      step: st.step,
       mode: st.mode,
       minPlayers: MIN_PLAYERS,
       total: CARDS_PER_GAME,
@@ -403,6 +422,7 @@
         ready: ph === 'review' ? Boolean(st.ready[p.id]) : false,
       })),
       history: st.history,
+      early: st.early,
     };
     if (ph === 'lobby' || ph === 'end') return view;
 

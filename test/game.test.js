@@ -6,7 +6,6 @@ const { definition, viewFor } = require('../game.js');
 
 const WORDS = Array.from({ length: 80 }, (_, i) => `palavra${i}`);
 const GAME = definition(WORDS);
-const IN_ROUND = ['pick', 'clue', 'unclue', 'toggle', 'ready', 'guess', 'judge', 'pass', 'override'];
 
 /** Uma mesa de teste: cada ação vira um evento; o estado é sempre derivado do log inteiro. */
 function table(names, options = { mode: 'mesa' }) {
@@ -29,8 +28,8 @@ function table(names, options = { mode: 'mesa' }) {
   const t = {
     ids,
     events,
-    // como o app: ação de rodada leva o número da rodada que a pessoa está vendo
-    act: (by, type, data) => push(type, by, IN_ROUND.includes(type) ? { round: t.st.round, ...data } : data),
+    // como o app: toda ação leva o `step` que a pessoa está vendo
+    act: (by, type, data) => push(type, by, type.startsWith('$') ? data : { step: t.st.step, ...data }),
     get d() {
       return Salas.derive(GAME, events);
     },
@@ -65,8 +64,9 @@ test('rodada completa na mesa: escolher, dar dicas, conferir, marcar e avançar'
   assert.equal(t.st.phase, 'guess');
   t.act(g, 'judge', { outcome: 'correct' });
   assert.equal(t.st.phase, 'result');
-  t.act(t.givers()[0], 'next', { round: 1 });
-  assert.throws(() => t.act(t.givers()[1], 'next', { round: 1 }), /já passou/, 'toque duplo não pula duas cartas');
+  const { step } = t.st;
+  t.act(t.givers()[0], 'next');
+  assert.throws(() => t.act(t.givers()[1], 'next', { step }), /já passou/, 'toque duplo não pula duas cartas');
   assert.equal(t.st.success, 1);
   assert.equal(t.st.round, 2);
   assert.notEqual(t.st.guesserId, g, 'a vez passa adiante');
@@ -120,10 +120,10 @@ test('quem adivinha some depois das dicas: qualquer um pode pular a vez', () => 
   for (const id of t.givers()) t.act(id, 'ready');
   assert.equal(t.st.phase, 'guess');
   const notHost = t.givers().find((id) => id !== 'ana');
-  assert.throws(() => t.act(notHost, 'skipTurn', { round: 1 }), /organiza/, 'com a pessoa presente, só quem organiza');
+  assert.throws(() => t.act(notHost, 'skipTurn'), /organiza/, 'com a pessoa presente, só quem organiza');
   t.act(notHost, '$away', { player: g });
   assert.equal(t.st.phase, 'guess', 'ausente na hora do palpite não pula sozinho');
-  t.act(notHost, 'skipTurn', { round: 1 });
+  t.act(notHost, 'skipTurn');
   assert.equal(t.st.phase, 'pick');
   assert.notEqual(t.st.guesserId, g);
   assert.equal(t.st.round, 1);
@@ -143,9 +143,10 @@ test('quem organiza sai: a próxima pessoa assume e a partida continua', () => {
     if (t.st.phase === 'pick') playToReview(t);
     if (t.st.phase === 'review') for (const id of t.givers()) t.act(id, 'ready');
     if (t.st.phase === 'guess') t.act(g, 'judge', { outcome: 'wrong' });
-    if (t.st.phase === 'result') t.act('bia', 'next', { round: t.st.round });
+    if (t.st.phase === 'result') t.act('bia', 'next');
   }
   assert.equal(t.st.phase, 'end');
+  assert.equal(t.view('bia').early, false, 'foi até a última carta');
   t.act('bia', 'restart');
   assert.equal(t.st.phase, 'pick');
 });
@@ -180,15 +181,15 @@ test('ação de uma rodada que já passou não cai na rodada seguinte', () => {
   t.act('ana', 'start');
   playToReview(t);
   const giver = t.givers()[0];
-  const staleRound = t.st.round;
+  const old = t.st.step;
   for (const id of t.givers()) t.act(id, 'ready');
   t.act(t.st.guesserId, 'judge', { outcome: 'wrong' });
-  t.act('ana', 'next', { round: t.st.round });
+  t.act('ana', 'next');
   t.act(t.st.guesserId, 'pick', { number: 1 });
   // celular atrasado ainda vendo a revisão da rodada anterior
-  assert.throws(() => t.act(giver, 'ready', { round: staleRound }), /já passou/);
-  assert.throws(() => t.act(giver, 'clue', { round: staleRound, texts: ['x'] }), /já passou/);
-  assert.throws(() => t.act(giver, 'ready', { round: undefined }), /já passou/, 'sem rodada também não vale');
+  assert.throws(() => t.act(giver, 'ready', { step: old }), /já passou/);
+  assert.throws(() => t.act(giver, 'clue', { step: old, texts: ['x'] }), /já passou/);
+  assert.throws(() => t.act(giver, 'ready', { step: undefined }), /já passou/, 'sem `step` também não vale');
 });
 
 test('cortar dica e corrigir resultado dizem o estado desejado (toques simultâneos não se anulam)', () => {
@@ -220,4 +221,31 @@ test('mesa vota e tira alguém: a vez passa se era a pessoa que adivinhava', () 
   assert.notEqual(t.st.guesserId, g);
   assert.equal(t.st.phase, 'pick');
   assert.ok(!t.view(voters[0]).players.some((p) => p.id === g));
+});
+
+test('quem organiza encerra antes: a carta em andamento não conta, a que já tem resultado conta', () => {
+  const t = table(['Ana', 'Bia', 'Caio', 'Duda']);
+  assert.throws(() => t.act('ana', 'finish'), /Não tem partida/);
+  t.act('ana', 'start');
+  assert.throws(() => t.act('bia', 'finish'), /Só quem organiza/);
+  playToReview(t);
+  t.act('ana', 'finish');
+  assert.equal(t.st.phase, 'end');
+  assert.equal(t.st.history.length, 0);
+  assert.equal(t.view('bia').early, true);
+  assert.throws(() => t.act('ana', 'finish'), /Não tem partida/);
+
+  t.act('ana', 'restart');
+  playToReview(t);
+  for (const id of t.givers()) t.act(id, 'ready');
+  t.act(t.st.guesserId, 'judge', { outcome: 'correct' });
+  t.act('ana', 'finish');
+  assert.equal(t.st.phase, 'end');
+  assert.equal(t.st.success, 1);
+  assert.equal(t.view('bia').early, true, 'ainda tinha carta: a partida não ganha nota');
+});
+
+test('mudar a lista de palavras muda a versão do jogo', () => {
+  assert.equal(definition(WORDS).version, definition([...WORDS]).version);
+  assert.notEqual(definition(WORDS).version, definition(WORDS.slice(1)).version);
 });

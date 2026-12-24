@@ -25,6 +25,7 @@ Site 100% estático (GitHub Pages). A partida não mora em nenhum celular espec�
 | `game.js` | Regras, placar e o que cada jogador pode ver |
 | `vendor/salas.js` | Biblioteca de salas (cópia de `lib/dist/salas.js` do repositório do backend) |
 | `app.js` | Telas |
+| `/mesa.js`, `/base.js` | Da [Igoteca](https://github.com/igorcruzf/igorcruzf.github.io), os mesmos em todos os jogos: a aba "Mesa"; a sala, os toques e a arrumação das telas |
 | `words.js` | Banco de palavras (edite à vontade) |
 
 ## Rodar localmente
@@ -32,3 +33,5 @@ Site 100% estático (GitHub Pages). A partida não mora em nenhum celular espec�
 ```bash
 npm start   # http://localhost:3000
 ```
+
+`/mesa.js` e `/base.js` vêm da pasta `igorcruzf.github.io`, se ela estiver ao lado desta, ou do site.

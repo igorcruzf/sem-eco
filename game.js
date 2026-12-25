@@ -5,14 +5,17 @@
 // mais "quem criou a sala" segurando o jogo. Os sorteios usam ctx.random, que é igual em todos.
 //
 // Quem está na sala vem de ctx.roster (entrar, sair, ficar ausente e voltar são eventos da
-// biblioteca). Quem está ausente não precisa dar dica nem confirmar, e perde a vez de adivinhar.
+// biblioteca). O jogo não espera a dica de quem está ausente, e essa pessoa perde a vez de adivinhar.
+//
+// Ninguém dá "pronto": quando todo mundo escreveu, as dicas abrem. Na mesa, quem está em volta dela compara os
+// celulares e mostra o que sobrou. Online, as dicas passam pela conferência, e um toque de qualquer um as mostra.
 (function (root) {
   'use strict';
 
   const CARDS_PER_GAME = 13;
   const MIN_PLAYERS = 3;
   const MAX_PLAYERS = 12;
-  const RULES = 2;
+  const RULES = 3;
   const ROUND_PHASES = ['pick', 'clues', 'review', 'guess'];
   const COLORS = ['#FFD84D', '#7FE3B8', '#FF9CC2', '#8FCBFF', '#FFB36B', '#C7A6FF', '#B6E86A', '#FF8C7A', '#6FE0E8', '#F2C2FF', '#E8D9A0', '#A8F0D8'];
 
@@ -57,7 +60,7 @@
   };
   const secretWord = (st) => (st.card && st.number ? st.card[st.number - 1] : null);
 
-  // Quem precisa dar dica (e confirmar): todo mundo participando, menos quem adivinha.
+  // Quem precisa dar dica: todo mundo participando, menos quem adivinha.
   function requiredGivers(st, roster) {
     return roster.present().filter((p) => p.id !== st.guesserId);
   }
@@ -94,7 +97,6 @@
     st.round += 1;
     st.number = null;
     st.submissions = {};
-    st.ready = {};
     st.clues = [];
     st.guess = null;
     st.spoken = false;
@@ -116,19 +118,21 @@
   function checkCluesDone(st, ctx) {
     if (st.phase !== 'clues') return;
     const givers = requiredGivers(st, ctx.roster);
-    if (givers.length && givers.every((p) => st.submissions[p.id])) buildReview(st, ctx);
+    if (givers.length && givers.every((p) => st.submissions[p.id])) openClues(st, ctx);
   }
 
-  function buildReview(st, ctx) {
+  /** Quantas dicas são a mesma palavra que esta (sem acento, maiúscula nem plural). */
+  const copies = (list, clue) => list.filter((c) => stem(c.text) === stem(clue.text)).length;
+
+  // Todo mundo escreveu. Na mesa, cada um já fica com a própria dica grande na tela, e o grupo compara e mostra na
+  // hora que quiser. Online, o app corta as repetidas, e as dicas passam antes pela conferência.
+  function openClues(st, ctx) {
     const secret = stem(secretWord(st));
     const list = [];
     for (const p of ctx.roster.list) {
       (st.submissions[p.id] || []).forEach((text, i) => list.push({ id: `${st.round}-${p.id}-${i}`, pid: p.id, text, canceled: false, reason: null }));
     }
-    // No modo mesa o grupo decide sozinho, comparando os celulares.
     if (st.mode === 'online') {
-      const counts = new Map();
-      for (const c of list) counts.set(stem(c.text), (counts.get(stem(c.text)) || 0) + 1);
       for (const c of list) {
         const s = stem(c.text);
         if (!s) {
@@ -137,22 +141,14 @@
         } else if (s === secret || (s.length >= 4 && secret.length >= 4 && (s.includes(secret) || secret.includes(s)))) {
           c.canceled = true;
           c.reason = 'secreta';
-        } else if (counts.get(s) > 1) {
+        } else if (copies(list, c) > 1) {
           c.canceled = true;
           c.reason = 'repetida';
         }
       }
     }
     st.clues = ctx.shuffle(list);
-    st.ready = {};
-    go(st, 'review');
-  }
-
-  // Vai para quem adivinha só quando todo mundo que deu dica confirmou.
-  function checkReviewDone(st, ctx) {
-    if (st.phase !== 'review') return;
-    const givers = requiredGivers(st, ctx.roster);
-    if (givers.length && givers.every((p) => st.ready[p.id])) go(st, 'guess');
+    go(st, st.mode === 'online' ? 'review' : 'guess');
   }
 
   function finishRound(st, guessText) {
@@ -196,12 +192,8 @@
         return;
       }
     }
-    if (left) {
-      delete st.submissions[pid];
-      delete st.ready[pid];
-    }
+    if (left) delete st.submissions[pid];
     checkCluesDone(st, ctx);
-    checkReviewDone(st, ctx);
   }
 
   // ---------- definição para a biblioteca de salas ----------
@@ -233,7 +225,6 @@
           number: null,
           guesserId: null,
           submissions: {},
-          ready: {},
           clues: [],
           guess: null,
           spoken: false,
@@ -309,7 +300,8 @@
             return;
           }
           case 'toggle': {
-            if (st.phase !== 'review' || isGuesser) fail('Agora não dá pra mexer nas dicas.');
+            // Online, na conferência. Na mesa, enquanto a dica está na tela: quem anulou esconde a sua, se quiser.
+            if (st.phase !== (st.mode === 'mesa' ? 'guess' : 'review') || isGuesser) fail('Agora não dá pra mexer nas dicas.');
             const c = st.clues.find((x) => x.id === d.id);
             if (!c) fail('Dica não encontrada.');
             if (st.mode === 'mesa' && c.pid !== pid) fail('Cada um corta a própria dica.');
@@ -318,14 +310,12 @@
             if (c.canceled === d.canceled) return;
             c.canceled = d.canceled;
             c.reason = c.canceled ? 'manual' : null;
-            st.ready = {};
             return;
           }
-          case 'ready': {
-            if (st.phase !== 'review' || isGuesser) fail('Agora não dá pra confirmar.');
-            if (d.ready === false) delete st.ready[pid];
-            else st.ready[pid] = true;
-            return checkReviewDone(st, ctx);
+          case 'show': {
+            // Só no modo online: conferiram juntos, e o toque de uma pessoa basta.
+            if (st.phase !== 'review' || isGuesser) fail('Agora não dá pra mostrar as dicas.');
+            return go(st, 'guess');
           }
           case 'guess': {
             if (st.phase !== 'guess' || !isGuesser) fail('Não é sua vez de chutar.');
@@ -335,12 +325,14 @@
             return finishRound(st, text);
           }
           case 'judge': {
-            // Modo mesa: o palpite é falado em voz alta e a pessoa só marca o resultado.
+            // Modo mesa: o palpite é falado em voz alta e a pessoa só marca o resultado. Quantas dicas sobraram é com a
+            // mesa: quem anulou pode só não mostrar, sem avisar o app.
             if (st.phase !== 'guess' || st.mode !== 'mesa') fail('Agora não dá pra marcar o resultado.');
             if (!isGuesser) fail('Quem marca é quem está adivinhando.');
             const outcome = ['correct', 'wrong', 'skip'].includes(d.outcome) ? d.outcome : null;
             if (!outcome) fail('Resultado inválido.');
-            if (outcome !== 'skip' && !st.clues.some((c) => !c.canceled)) fail('Sem dicas válidas: só dá pra passar.');
+            // Ninguém precisou marcar nada: as iguais aparecem riscadas só agora, no resultado.
+            for (const c of st.clues) if (copies(st.clues, c) > 1) Object.assign(c, { canceled: true, reason: 'repetida' });
             st.guess = null;
             st.spoken = outcome !== 'skip';
             st.autoOutcome = outcome;
@@ -416,10 +408,9 @@
         color: st.colors[p.id] || COLORS[0],
         online: isOnline(p.id),
         away: p.away,
-        // precisa dar dica / confirmar nesta fase
+        // precisa dar dica
         required: required.has(p.id),
         submitted: ph === 'clues' ? Boolean(st.submissions[p.id]) : false,
-        ready: ph === 'review' ? Boolean(st.ready[p.id]) : false,
       })),
       history: st.history,
       early: st.early,
@@ -437,13 +428,11 @@
     };
     if (ph === 'review') {
       view.clueCount = st.clues.length;
-      view.meReady = Boolean(st.ready[pid]);
       if (!isGuesser) view.clues = st.clues.map(withAuthor);
     }
     if (ph === 'guess' && isGuesser && st.mode === 'mesa') {
       // na mesa o adivinhador lê as dicas nos celulares dos outros
       view.clueCount = st.clues.length;
-      view.aliveCount = st.clues.filter((c) => !c.canceled).length;
     } else if (ph === 'guess') {
       view.clues = st.clues.map((c) => {
         const full = withAuthor(c);

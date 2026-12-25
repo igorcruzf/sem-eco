@@ -4,9 +4,9 @@ Jogo cooperativo de palavras para jogar em grupo, presencialmente, cada pessoa n
 
 1. Na sua vez, você escolhe um número de 1 a 5 sem ver a carta. Os outros veem as 5 palavras e qual você escolheu.
 2. Cada um escreve uma dica de uma palavra só (com 3 jogadores, duas dicas cada).
-3. Cada um confere as dicas e dá **pronto**; só vai para quem adivinha quando todo mundo der pronto.
-   **Modo na mesa** (padrão): todo mundo vira o celular na horizontal e compara as dicas. Cada um corta a própria dica se for igual ou da mesma família de outra.
-   **Modo tudo online**: o app corta as repetidas sozinho e quem adivinha lê as dicas no próprio celular.
+3. Quando todo mundo escreveu, as dicas abrem. Ninguém dá "pronto".
+   **Modo na mesa** (padrão): a dica de cada um fica grande na tela, com o celular na horizontal. O grupo compara sem quem adivinha ver, e quem anulou (dica igual ou da mesma família de outra) não mostra a sua. Tocar na dica a esconde, para quem escreveu duas e só anulou uma.
+   **Modo tudo online**: o app corta as repetidas sozinho, o grupo confere, e um toque de qualquer pessoa mostra o que sobrou para quem adivinha, no próprio celular.
 4. Quem adivinha dá um palpite: na mesa, falado em voz alta (depois marca "Acertei" ou "Errei"); online, digitado. Errar perde esta carta e a próxima; passar perde só esta.
 5. São 13 cartas. O placar é quantas o grupo acertou.
 

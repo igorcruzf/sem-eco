@@ -5,12 +5,12 @@
 
   const ROUND_PHASES = ['pick', 'clues', 'review', 'guess'];
 
-  const { S, $app, h, plural, list, initial, ask, toast, buzz, act, render, isHost, trocaBtn, resumeBox, homeForm, start } = Base.game({
+  const { S, $app, h, plural, list, initial, ask, toast, act, render, isHost, trocaBtn, resumeBox, homeForm, start } = Base.game({
     game: SemEcoGame.definition(SEMECO_WORDS),
     title: 'Sem eco',
     live: [...ROUND_PHASES, 'result'],
     view: (cur, online) => SemEcoGame.viewFor(cur.state, cur.me, cur.roster, online),
-    own: () => ({ turn: '', pickSel: null, seenDead: new Set(), wasReady: false, selfUnready: false }),
+    own: () => ({ turn: '', pickSel: null, seenDead: new Set() }),
     options: () => ({ mode: S.createMode }),
     end: { ask: 'Encerrar a partida agora? Carta pela metade não conta.' },
     key: (st) => `${st.phase}:${st.round}:${st.guesserId}:${st.myClues ? 'sent' : ''}`,
@@ -46,8 +46,8 @@
     const g = st.me === st.guesserId;
     if (st.phase === 'pick') return g;
     if (st.phase === 'clues') return !g && !st.myClues;
-    if (st.phase === 'review') return !g && !st.meReady;
-    if (st.phase === 'guess') return g;
+    if (st.phase === 'review') return !g;
+    if (st.phase === 'guess') return g || st.mode === 'mesa'; // na mesa, é a hora de comparar os celulares
     return false;
   }
 
@@ -89,28 +89,27 @@
       </div>`;
   }
 
-  // Quem precisa dar dica (ou conferir) nesta rodada e quem já fez a parte dele.
+  // Quem precisa dar dica nesta rodada e quem ainda não escreveu.
   function giversOf(st) {
     const all = st.players.filter((p) => p.required);
-    const isDone = (p) => (st.phase === 'clues' ? p.submitted : p.ready);
-    return { total: all.length, done: all.filter(isDone).length, missing: all.filter((p) => !isDone(p)) };
+    const missing = all.filter((p) => !p.submitted);
+    return { total: all.length, done: all.length - missing.length, missing };
   }
 
   // Cada pessoa é uma bolinha com a inicial: cabe a mesa inteira numa linha.
   function rosterView(st) {
     const clues = st.phase === 'clues';
-    const review = st.phase === 'review';
     const g = giversOf(st);
     const people = st.players.map((p) => {
       const guesser = p.id === st.guesserId;
-      const done = clues ? p.submitted : review && p.ready;
-      const waits = (clues || review) && p.required && !done;
-      const doing = guesser ? ', adivinha' : p.away ? ', ausente' : done ? ', pronto' : waits ? (clues ? ', escrevendo' : ', conferindo') : '';
+      const done = clues && p.submitted;
+      const waits = clues && p.required && !done;
+      const doing = guesser ? ', adivinha' : p.away ? ', ausente' : done ? ', já escreveu' : waits ? ', escrevendo' : '';
       const label = h(`${p.name}${p.id === st.me ? ' (você)' : ''}${doing}`);
       const cls = ['mini', guesser && 'guesser', !p.online && 'off', waits && 'pending', p.id === st.me && 'me'].filter(Boolean).join(' ');
       return `<li class="${cls}" title="${label}" aria-label="${label}"><span class="dot" style="--c:${p.color}">${done ? '✓' : initial(p.name)}</span></li>`;
     });
-    const count = clues ? `. ${g.done} de ${g.total} ${g.total === 1 ? 'pronta' : 'prontas'}` : review ? `. ${g.done} de ${g.total} ${g.total === 1 ? 'pronto' : 'prontos'}` : '';
+    const count = clues ? `. ${g.done} de ${g.total} já ${g.done === 1 ? 'escreveu' : 'escreveram'}` : '';
     return `
       <div class="roster">
         <ul aria-label="Jogadores">${people.join('')}</ul>
@@ -131,29 +130,13 @@
 
   const waiting = (txt) => `<div class="waiting-text"><span>${txt}<span class="dots" aria-hidden="true"></span></span></div>`;
 
-  // Botão de pronto individual: só vai para o adivinhador quando todos confirmarem.
-  function readyControl(st, placa) {
-    const name = firstName(guesserOf(st));
-    const g = giversOf(st);
-    const count = `${g.done} de ${g.total} ${g.total === 1 ? 'pronto' : 'prontos'}`;
-    if (!st.meReady) {
-      return `<button class="btn btn-go ${placa ? 'placa-btn' : ''}" data-action="ready">Pronto</button>
-        <p class="${placa ? 'placa-count' : 'dock-note'}">Vai para ${name} quando todo mundo der pronto${placa ? `. ${count}` : ''}.</p>`;
-    }
-    const others = g.missing.filter((p) => p.id !== st.me);
-    const wait = others.length ? `Esperando ${whoIsMissing(others)}` : `Indo para ${name}`;
-    return placa
-      ? `<span class="placa-wait">${wait}<span class="dots" aria-hidden="true"></span></span><button class="link placa-undo" data-action="unready">Desfazer pronto</button>`
-      : `${waiting(wait)}<button class="link" data-action="unready">Desfazer pronto</button>`;
-  }
-
   function cardView(words, picked) {
     return `<div class="card ${picked ? 'has-pick' : ''}"><ol>${words
       .map((w, i) => `<li class="${picked === i + 1 ? 'picked' : ''}"><span class="n">${i + 1}</span><span class="w">${h(w)}</span></li>`)
       .join('')}</ol></div>`;
   }
 
-  const REASONS = { repetida: 'repetida', secreta: 'é a palavra', manual: 'cortada', vazia: 'vazia' };
+  const REASONS = { repetida: 'repetida', secreta: 'é a palavra', manual: 'anulada', vazia: 'vazia' };
 
   /** O rabisco de uma dica cortada. A animação só passa na primeira vez que ela aparece cortada. */
   function scribble(c) {
@@ -194,10 +177,10 @@
   }
 
   const cluesGrid = (st, toggle) => (st.clues && st.clues.length ? grid(st.clues.map((c) => clueNote(c, st, toggle))) : '<p class="hint">Ninguém mandou dica nesta rodada.</p>');
-  const blanks = (n, text) => grid(Array.from({ length: n }, (_, i) => note(text(i), '', { tilt: `r${i}`, cls: text(i) === '?' ? 'blank done mystery' : 'blank' })));
+  const blanks = (n) => grid(Array.from({ length: n }, (_, i) => note('?', '', { tilt: `r${i}`, cls: 'blank done mystery' })));
 
   const MODES = {
-    mesa: { name: 'Na mesa', desc: 'Cada um vira o celular com a dica e vocês cortam as repetidas juntos.' },
+    mesa: { name: 'Na mesa', desc: 'Vocês comparam os celulares, e quem repetiu não mostra a dica.' },
     online: { name: 'Tudo online', desc: 'O app corta as repetidas e quem adivinha lê as dicas no próprio celular.' },
   };
 
@@ -221,31 +204,30 @@
 
   // ---------- placa: o celular vira na horizontal e mostra a dica grande para a mesa ----------
 
-  const showsPlaca = (st) => st.mode === 'mesa' && st.me !== st.guesserId && (st.phase === 'review' || st.phase === 'guess');
+  // Ela abre quando todo mundo escreveu e fica até sair o resultado. Comparar, não mostrar e chamar quem adivinha é
+  // com a mesa: ninguém confirma nada. Tocar na dica só a esconde (quem escreveu duas pode ter anulado uma).
+  const showsPlaca = (st) => st.mode === 'mesa' && st.me !== st.guesserId && st.phase === 'guess';
 
   function placaView(st) {
-    const editable = st.phase === 'review';
     const me = meP(st);
     const name = firstName(guesserOf(st));
     const mine = (st.clues || []).filter((c) => c.pid === st.me);
-    const cut = (st.clues || []).filter((c) => c.canceled).length;
     const words = mine.map((c) => {
-      if (!editable && c.canceled) return '<div class="pw gone"><span class="pw-tag">cortada</span></div>';
-      const txt = `<span class="pw-txt" data-fit>${h(c.text)}</span>${scribble(c)}`;
-      return editable
-        ? `<button class="pw${c.canceled ? ' cut' : ''}" data-action="toggle" data-id="${h(c.id)}" data-canceled="${c.canceled}" aria-pressed="${c.canceled}" aria-label="${h(c.text)}. Tocar para ${c.canceled ? 'trazer de volta' : 'cortar'}">${txt}</button>`
-        : `<div class="pw">${txt}</div>`;
+      const inside = c.canceled
+        ? '<span class="pw-tag">Anulada<small>Toque para trazer de volta</small></span>'
+        : `<span class="pw-txt" data-fit>${h(c.text)}</span>`;
+      return `<button class="pw${c.canceled ? ' gone' : ''}" data-action="toggle" data-id="${h(c.id)}" data-canceled="${c.canceled}" aria-pressed="${c.canceled}" aria-label="${h(c.text)}${c.canceled ? ', anulada' : ''}. Tocar para ${c.canceled ? 'trazer de volta' : 'esconder'}">${inside}</button>`;
     });
-    const help = editable
-      ? `Comparem os celulares. Se a sua for igual ou da mesma família de outra, toque nela para cortar.${cut ? ` <b>${cut} ${cut === 1 ? 'cortada' : 'cortadas'} na mesa.</b>` : ''}`
-      : `Vire o celular para ${name} ler. O palpite é falado em voz alta.`;
-    const wait = editable ? readyControl(st, true) : `<span class="placa-wait">Esperando ${name}<span class="dots" aria-hidden="true"></span></span>`;
+    const first = `Comparem as dicas sem ${name} ver.`;
+    const help = !mine.length ? `${first} Depois, quem não anulou mostra.`
+      : mine.length > 1 ? `${first} <b>Anulou uma? Toque nela para esconder.</b> Depois, mostre o que sobrou.`
+      : `${first} <b>Anulou? Não mostre a sua</b>, ou toque nela para esconder.`;
     return `
       <div class="placa-wrap" style="--c:${me.color}">
         <div class="placa">
           <div class="placa-top"><span class="dot">${initial(me.name)}</span>${h(me.name)}<span class="placa-for">dica para ${name}</span></div>
           <div class="placa-words n${Math.max(1, mine.length)}">${words.join('') || '<div class="pw gone"><span class="pw-tag">Você ficou sem dica nesta rodada</span></div>'}</div>
-          <div class="placa-bar"><p class="placa-help">${help}</p>${(!editable && skipView(st, 'placa-ready')) || `<div class="placa-ready">${wait}</div>`}</div>
+          <div class="placa-bar"><p class="placa-help">${help}</p>${skipView(st, 'placa-skip')}</div>
         </div>
       </div>`;
   }
@@ -259,7 +241,8 @@
         ${home ? '<li>Cada pessoa abre o site no próprio celular e entra na mesma sala. Precisa de 3 ou mais.</li>' : ''}
         <li>Na sua vez, você escolhe um número de 1 a 5 sem ver a carta. Os outros veem as palavras e qual você escolheu.</li>
         <li>Cada um escreve uma dica de uma palavra só, em segredo. Com 3 pessoas, cada um escreve duas.</li>
-        <li>Todo mundo vira o celular na horizontal e compara as dicas. As iguais ou da mesma família são cortadas. Se vocês escolheram “Tudo online”, o app corta sozinho.</li>
+        <li>Quando todo mundo escreveu, a dica de cada um abre grande na tela. Virem os celulares de lado e comparem, sem quem adivinha ver.</li>
+        <li>Dicas iguais ou da mesma família (“pão” e “pãozinho”) se anulam, e quem anulou não mostra a sua. Se vocês escolheram “Tudo online”, o app corta as iguais, e vocês conferem o resto.</li>
         <li>Quem adivinha olha só as dicas que sobraram e dá um palpite. Errar custa duas cartas; passar custa uma.</li>
         <li>São 13 cartas. O placar final é quantas vocês acertaram juntos.</li>
       </ol>`;
@@ -330,7 +313,7 @@
       return play(st, {
         title: `Você escolheu o número ${st.number}`,
         lead: 'Os outros estão escrevendo as dicas.',
-        piece: grid(givers.map((p) => note(p.submitted ? 'pronto' : 'escrevendo', h(p.name), { color: p.color, tilt: p.id, cls: `blank ${p.submitted ? 'done' : ''}` }))),
+        piece: grid(givers.map((p) => note(p.submitted ? 'já escreveu' : 'escrevendo', h(p.name), { color: p.color, tilt: p.id, cls: `blank ${p.submitted ? 'done' : ''}` }))),
         buttons: waiting('Aguardando as dicas'),
       });
     }
@@ -365,19 +348,19 @@
 
   function reviewView(st) {
     if (st.me === st.guesserId) {
-      const mesa = st.mode === 'mesa';
       return play(st, {
-        title: mesa ? 'Não olhe ainda' : 'Conferindo as dicas',
-        lead: mesa ? 'A galera está comparando as dicas e cortando as repetidas. Você vai ler nos celulares deles.' : 'O grupo está tirando as dicas repetidas antes de te mostrar.',
-        piece: blanks(st.clueCount, () => '?'),
-        buttons: waiting(mesa ? 'Comparando os celulares' : 'Esperando o grupo'),
+        title: 'Conferindo as dicas',
+        lead: 'O grupo está tirando as dicas repetidas antes de te mostrar.',
+        piece: blanks(st.clueCount),
+        buttons: waiting('Esperando o grupo'),
       });
     }
     return play(st, {
       title: 'Confiram as dicas',
-      lead: `A palavra é <b>${h(st.secret)}</b>.${st.meReady ? '' : ' Iguais ou da mesma família (“pão” e “pãozinho”) se anulam: toque para anular ou devolver.'}`,
+      lead: `A palavra é <b>${h(st.secret)}</b>. Iguais ou da mesma família (“pão” e “pãozinho”) se anulam: toque para anular ou devolver.`,
       piece: cluesGrid(st, true),
-      buttons: readyControl(st, false),
+      buttons: `<button class="btn btn-go" data-action="show">Mostrar para ${firstName(guesserOf(st))}</button>
+        <p class="dock-note">Combinem antes: basta uma pessoa tocar.</p>`,
     });
   }
 
@@ -393,31 +376,28 @@
         buttons: waiting(`Esperando o palpite de ${name}`),
       });
     }
-    const mesa = st.mode === 'mesa';
-    const alive = mesa ? st.aliveCount : st.clues.filter((c) => !c.canceled).length;
-    const piece = mesa ? blanks(st.clueCount, (i) => (i < alive ? '?' : 'cortada')) : cluesGrid(st);
-    if (!alive) {
+    if (st.mode === 'mesa') {
       return play(st, {
-        title: mesa ? 'Todas as dicas foram cortadas' : 'Todas as dicas se anularam',
-        lead: 'Sem dicas, só resta passar esta carta.',
-        piece,
-        buttons: `<button class="btn btn-go" ${mesa ? 'data-action="judge" data-outcome="skip"' : 'data-action="pass"'}>Passar a carta</button>`,
-      });
-    }
-    if (mesa) {
-      return play(st, {
-        title: 'Olhe os celulares',
-        lead: `${alive === 1 ? 'Sobrou' : 'Sobraram'} ${alive} de ${plural(st.clueCount, 'dica', 'dicas')}. Fale um palpite em voz alta e marque aqui o que a galera disse. ${COSTS}`,
-        piece,
+        title: 'Todo mundo escreveu',
+        lead: `Não olhe ainda. Quando te mostrarem as dicas, fale um palpite em voz alta e marque aqui. ${COSTS}`,
+        piece: blanks(st.clueCount),
         buttons: `
           <div class="dock-row"><button class="btn btn-paper" data-action="judge" data-outcome="wrong">Errei</button><button class="btn btn-go" data-action="judge" data-outcome="correct">Acertei</button></div>
           <button class="btn btn-line" data-action="judge" data-outcome="skip">Passar sem chutar</button>`,
       });
     }
+    if (st.clues.every((c) => c.canceled)) {
+      return play(st, {
+        title: 'Todas as dicas se anularam',
+        lead: 'Sem dicas, só resta passar esta carta.',
+        piece: cluesGrid(st),
+        buttons: '<button class="btn btn-go" data-action="pass">Passar a carta</button>',
+      });
+    }
     return play(st, {
       title: 'Qual é a palavra?',
       lead: `Você tem um palpite só. ${COSTS}`,
-      piece,
+      piece: cluesGrid(st),
       buttons: `
         <form class="guess" data-form="guess" novalidate>
           <label class="sr" for="guessIn">Seu palpite</label>
@@ -494,13 +474,6 @@
       const first = $app.querySelector('form[data-form="clue"] input, #guessIn');
       if (first) first.focus({ preventScroll: true });
     }
-    const isReady = st.phase === 'review' && st.meReady;
-    if (S.wasReady && st.phase === 'review' && !st.meReady && !S.selfUnready) {
-      toast('Uma dica mudou. Confira e dê pronto de novo.');
-      buzz(35); // a pessoa já tinha parado de olhar
-    }
-    if (!isReady) S.selfUnready = false;
-    S.wasReady = isReady;
   }
 
   // ---------- toques e campos ----------
@@ -548,18 +521,10 @@
       (st.myClues || []).forEach((t, i) => { S.drafts[`clue${i}`] = t; });
       act('unclue');
     },
-    toggle(el) {
-      S.selfUnready = true; // foi você que mudou: não precisa avisar
-      act('toggle', { id: el.dataset.id, canceled: el.dataset.canceled !== 'true' });
-    },
-    ready() { act('ready', { ready: true }); },
-    unready() {
-      S.selfUnready = true;
-      act('ready', { ready: false });
-    },
-    async judge(el, st) {
+    toggle(el) { act('toggle', { id: el.dataset.id, canceled: el.dataset.canceled !== 'true' }); },
+    async judge(el) {
       const { outcome } = el.dataset;
-      if (outcome === 'skip' && st.aliveCount > 0 && !(await passes())) return;
+      if (outcome === 'skip' && !(await passes())) return;
       act('judge', { outcome });
     },
     async pass(el, st) {

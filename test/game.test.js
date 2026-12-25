@@ -42,13 +42,14 @@ function table(names, options = { mode: 'mesa' }) {
   return t;
 }
 
-function playToReview(t) {
+/** Escolhe o número e todo mundo escreve: na mesa, já é a hora do palpite; online, a da conferência. */
+function everyoneWrites(t) {
   const g = t.st.guesserId;
   t.act(g, 'pick', { number: 2 });
   for (const id of t.givers()) t.act(id, 'clue', { texts: Array.from({ length: t.st.perPlayer }, (_, i) => `dica${id}${i}`) });
 }
 
-test('rodada completa na mesa: escolher, dar dicas, conferir, marcar e avançar', () => {
+test('rodada completa na mesa: escolher, escrever, marcar e avançar', () => {
   const t = table(['Ana', 'Bia', 'Caio', 'Duda']);
   assert.throws(() => t.act('bia', 'start'), /organiza/);
   t.act('ana', 'start');
@@ -58,10 +59,9 @@ test('rodada completa na mesa: escolher, dar dicas, conferir, marcar e avançar'
   assert.equal(t.view(g).secret, null, 'quem adivinha não recebe a palavra');
   assert.ok(t.view(t.givers()[0]).card.length === 5);
 
-  playToReview(t);
-  assert.equal(t.st.phase, 'review');
-  for (const id of t.givers()) t.act(id, 'ready');
-  assert.equal(t.st.phase, 'guess');
+  everyoneWrites(t);
+  assert.equal(t.st.phase, 'guess', 'todo mundo escreveu: ninguém precisa dar pronto');
+  assert.throws(() => t.act(t.givers()[0], 'ready'), /desconhecida/);
   t.act(g, 'judge', { outcome: 'correct' });
   assert.equal(t.st.phase, 'result');
   const { step } = t.st;
@@ -103,10 +103,7 @@ test('quem dá dica some no meio: o jogo segue sem esperar por ele', () => {
   t.act(b, 'clue', { texts: ['sol'] });
   assert.equal(t.st.phase, 'clues');
   t.act(g, '$away', { player: c });
-  assert.equal(t.st.phase, 'review', 'não espera a dica de quem sumiu');
-  t.act(a, 'ready');
-  t.act(b, 'ready');
-  assert.equal(t.st.phase, 'guess');
+  assert.equal(t.st.phase, 'guess', 'não espera a dica de quem sumiu');
   // quem sumiu volta e é incluído de novo nas próximas rodadas
   t.act(c, '$back');
   assert.equal(t.d.roster.isPresent(c), true);
@@ -116,8 +113,7 @@ test('quem adivinha some depois das dicas: qualquer um pode pular a vez', () => 
   const t = table(['Ana', 'Bia', 'Caio', 'Duda']);
   t.act('ana', 'start');
   const g = t.st.guesserId;
-  playToReview(t);
-  for (const id of t.givers()) t.act(id, 'ready');
+  everyoneWrites(t);
   assert.equal(t.st.phase, 'guess');
   const notHost = t.givers().find((id) => id !== 'ana');
   assert.throws(() => t.act(notHost, 'skipTurn'), /organiza/, 'com a pessoa presente, só quem organiza');
@@ -140,8 +136,7 @@ test('quem organiza sai: a próxima pessoa assume e a partida continua', () => {
   // até o fim da partida, sem ninguém travar
   for (let guard = 0; t.st.phase !== 'end' && guard < 40; guard++) {
     const g = t.st.guesserId;
-    if (t.st.phase === 'pick') playToReview(t);
-    if (t.st.phase === 'review') for (const id of t.givers()) t.act(id, 'ready');
+    if (t.st.phase === 'pick') everyoneWrites(t);
     if (t.st.phase === 'guess') t.act(g, 'judge', { outcome: 'wrong' });
     if (t.st.phase === 'result') t.act('bia', 'next');
   }
@@ -167,10 +162,123 @@ test('modo online corta dicas repetidas e a palavra secreta', () => {
   assert.equal(reasons[c], 'secreta');
 });
 
+test('online: conferidas as dicas, o toque de uma pessoa mostra para quem adivinha', () => {
+  const t = table(['Ana', 'Bia', 'Caio', 'Duda'], { mode: 'online' });
+  t.act('ana', 'start');
+  everyoneWrites(t);
+  assert.equal(t.st.phase, 'review');
+  const g = t.st.guesserId;
+  const [a, b, c] = t.givers();
+  assert.equal(t.view(g).clues, undefined, 'quem adivinha ainda não vê');
+  assert.throws(() => t.act(g, 'show'), /não dá pra mostrar/, 'nem abre as dicas sozinho');
+  t.act(a, 'toggle', { id: t.st.clues[0].id, canceled: true });
+  const { step } = t.st;
+  t.act(b, 'show');
+  assert.equal(t.st.phase, 'guess');
+  assert.throws(() => t.act(c, 'show', { step }), /já passou/, 'dois toques juntos contam uma vez');
+  assert.throws(() => t.act(c, 'toggle', { id: t.st.clues[0].id, canceled: false }), /mexer nas dicas/);
+  assert.equal(t.view(g).clues.filter((x) => x.text == null).length, 1, 'a anulada chega sem o texto');
+});
+
+test('na mesa, esconder a própria dica é opcional e não segura nem encerra nada', () => {
+  const t = table(['Ana', 'Bia', 'Caio']);
+  t.act('ana', 'start');
+  everyoneWrites(t);
+  const g = t.st.guesserId;
+  const [a, b] = t.givers();
+  const mine = (pid) => t.st.clues.filter((c) => c.pid === pid);
+  assert.equal(mine(a).length, 2);
+  t.act(a, 'toggle', { id: mine(a)[0].id, canceled: true });
+  assert.deepEqual(mine(a).map((c) => c.canceled), [true, false], 'anulou uma das duas');
+  assert.throws(() => t.act(b, 'toggle', { id: mine(a)[1].id, canceled: true }), /própria dica/);
+  assert.throws(() => t.act(g, 'toggle', { id: mine(a)[1].id, canceled: true }), /mexer nas dicas/);
+  t.act(a, 'toggle', { id: mine(a)[0].id, canceled: false });
+  for (const c of [...t.st.clues]) t.act(c.pid, 'toggle', { id: c.id, canceled: true });
+  assert.equal(t.st.phase, 'guess');
+  t.act(g, 'judge', { outcome: 'correct' }); // quem diz o que valeu é a mesa
+  assert.equal(t.st.outcome, 'correct');
+});
+
+test('na mesa, as iguais só aparecem riscadas no resultado, mesmo que ninguém tenha escondido', () => {
+  const t = table(['Ana', 'Bia', 'Caio', 'Duda']);
+  t.act('ana', 'start');
+  const g = t.st.guesserId;
+  t.act(g, 'pick', { number: 1 });
+  const [a, b, c] = t.givers();
+  t.act(a, 'clue', { texts: ['Praia'] });
+  t.act(b, 'clue', { texts: ['praias'] });
+  t.act(c, 'clue', { texts: ['forno'] });
+  assert.ok(t.st.clues.every((x) => !x.canceled), 'quem compara é a mesa');
+  t.act(a, 'toggle', { id: t.st.clues.find((x) => x.pid === a).id, canceled: true });
+  t.act(g, 'judge', { outcome: 'wrong' });
+  const cut = Object.fromEntries(t.view(g).clues.map((x) => [x.pid, x.reason]));
+  assert.deepEqual(cut, { [a]: 'repetida', [b]: 'repetida', [c]: null });
+});
+
+test('quem adivinha não recebe a palavra nem o texto das dicas, em nenhuma fase antes do resultado', () => {
+  for (const mode of ['mesa', 'online']) {
+    const t = table(['Ana', 'Bia', 'Caio', 'Duda'], { mode });
+    t.act('ana', 'start');
+    const g = t.st.guesserId;
+    const check = () => {
+      const seen = JSON.stringify(t.view(g));
+      assert.ok(!t.st.card.some((w) => seen.includes(`"${w}"`)), `${mode}, ${t.st.phase}: a carta`);
+      if (mode === 'mesa' || t.st.phase !== 'guess') assert.ok(!/dica(ana|bia|caio|duda)/.test(seen), `${mode}, ${t.st.phase}: as dicas`);
+    };
+    check();
+    t.act(g, 'pick', { number: 4 });
+    for (const id of t.givers()) {
+      t.act(id, 'clue', { texts: [`dica${id}`] });
+      check();
+    }
+    if (mode === 'online') t.act(t.givers()[1], 'show');
+    check();
+    assert.equal(t.st.phase, 'guess');
+  }
+});
+
+test('quem chega no meio não segura a rodada: escreve, se der tempo, ou fica sem dica', () => {
+  const t = table(['Ana', 'Bia', 'Caio', 'Duda']);
+  t.act('ana', 'start');
+  const g = t.st.guesserId;
+  t.act(g, 'pick', { number: 1 });
+  const [a, b, c] = t.givers();
+  t.act(a, 'clue', { texts: ['mar'] });
+  t.act('edu', '$join', { name: 'Edu' });
+  t.act(b, 'clue', { texts: ['sol'] });
+  t.act(c, 'clue', { texts: ['sal'] });
+  assert.equal(t.st.phase, 'clues', 'Edu chegou a tempo de escrever');
+  t.act('edu', 'clue', { texts: ['rio'] });
+  assert.equal(t.st.phase, 'guess');
+  t.act('fabi', '$join', { name: 'Fabi' });
+  assert.equal(t.st.phase, 'guess');
+  assert.equal(t.view('fabi').clues.filter((x) => x.pid === 'fabi').length, 0, 'Fabi só ajuda a comparar');
+  t.act(g, 'judge', { outcome: 'correct' });
+  t.act('fabi', 'next');
+  assert.equal(t.st.round, 2);
+});
+
+test('quem demora a escrever segura a mesa só enquanto está na sala', () => {
+  for (const gone of ['$away', '$leave']) {
+    const t = table(['Ana', 'Bia', 'Caio', 'Duda', 'Edu']);
+    t.act('ana', 'start');
+    t.act(t.st.guesserId, 'pick', { number: 1 });
+    const [a, b, c, slow] = t.givers();
+    for (const id of [a, b, c]) t.act(id, 'clue', { texts: ['mar'] });
+    t.act(a, 'unclue'); // trocar a dica enquanto espera
+    t.act(a, 'clue', { texts: ['onda'] });
+    assert.equal(t.st.phase, 'clues');
+    if (gone === '$away') t.act(a, '$away', { player: slow });
+    else t.act(slow, '$leave');
+    assert.equal(t.st.phase, 'guess', gone);
+    assert.equal(t.st.clues.length, 3);
+  }
+});
+
 test('mesmo log em outra ordem dá o mesmo jogo (sorteios iguais em todos os celulares)', () => {
   const t = table(['Ana', 'Bia', 'Caio', 'Duda']);
   t.act('ana', 'start');
-  playToReview(t);
+  everyoneWrites(t);
   const one = Salas.derive(GAME, t.events).state;
   const two = Salas.derive(GAME, [...t.events].reverse()).state;
   assert.deepEqual(one, two);
@@ -179,30 +287,30 @@ test('mesmo log em outra ordem dá o mesmo jogo (sorteios iguais em todos os cel
 test('ação de uma rodada que já passou não cai na rodada seguinte', () => {
   const t = table(['Ana', 'Bia', 'Caio', 'Duda']);
   t.act('ana', 'start');
-  playToReview(t);
+  everyoneWrites(t);
   const giver = t.givers()[0];
   const old = t.st.step;
-  for (const id of t.givers()) t.act(id, 'ready');
+  const { id } = t.st.clues.find((c) => c.pid === giver);
   t.act(t.st.guesserId, 'judge', { outcome: 'wrong' });
   t.act('ana', 'next');
   t.act(t.st.guesserId, 'pick', { number: 1 });
-  // celular atrasado ainda vendo a revisão da rodada anterior
-  assert.throws(() => t.act(giver, 'ready', { step: old }), /já passou/);
+  // celular atrasado, ainda com a dica da rodada anterior na tela
+  assert.throws(() => t.act(giver, 'toggle', { step: old, id, canceled: true }), /já passou/);
   assert.throws(() => t.act(giver, 'clue', { step: old, texts: ['x'] }), /já passou/);
-  assert.throws(() => t.act(giver, 'ready', { step: undefined }), /já passou/, 'sem `step` também não vale');
+  assert.throws(() => t.act(giver, 'clue', { step: undefined, texts: ['x'] }), /já passou/, 'sem `step` também não vale');
 });
 
 test('cortar dica e corrigir resultado dizem o estado desejado (toques simultâneos não se anulam)', () => {
   const t = table(['Ana', 'Bia', 'Caio', 'Duda'], { mode: 'online' });
   t.act('ana', 'start');
-  playToReview(t);
+  everyoneWrites(t);
   const [a, b] = t.givers();
   const clue = t.st.clues[0];
   t.act(a, 'toggle', { id: clue.id, canceled: true });
   t.act(b, 'toggle', { id: clue.id, canceled: true }); // ao mesmo tempo: continua cortada
   assert.equal(t.st.clues.find((c) => c.id === clue.id).canceled, true);
   assert.throws(() => t.act(a, 'toggle', { id: clue.id }), /fica ou sai/);
-  for (const id of t.givers()) t.act(id, 'ready');
+  t.act(a, 'show');
   t.act(t.st.guesserId, 'guess', { text: 'nada-a-ver' });
   assert.equal(t.st.outcome, 'wrong');
   t.act(a, 'override', { outcome: 'correct' });
@@ -228,7 +336,7 @@ test('quem organiza encerra antes: a carta em andamento não conta, a que já te
   assert.throws(() => t.act('ana', 'finish'), /Não tem partida/);
   t.act('ana', 'start');
   assert.throws(() => t.act('bia', 'finish'), /Só quem organiza/);
-  playToReview(t);
+  everyoneWrites(t);
   t.act('ana', 'finish');
   assert.equal(t.st.phase, 'end');
   assert.equal(t.st.history.length, 0);
@@ -236,8 +344,7 @@ test('quem organiza encerra antes: a carta em andamento não conta, a que já te
   assert.throws(() => t.act('ana', 'finish'), /Não tem partida/);
 
   t.act('ana', 'restart');
-  playToReview(t);
-  for (const id of t.givers()) t.act(id, 'ready');
+  everyoneWrites(t);
   t.act(t.st.guesserId, 'judge', { outcome: 'correct' });
   t.act('ana', 'finish');
   assert.equal(t.st.phase, 'end');

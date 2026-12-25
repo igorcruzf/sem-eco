@@ -634,22 +634,14 @@ button.pw { cursor: pointer; }
 button.pw:active { background: rgba(0, 0, 0, .06); }
 .placa-words.n2 .pw { background: rgba(255, 255, 255, .35); }
 .pw-txt { display: inline-block; white-space: nowrap; font-family: var(--font-hand); font-weight: 700; line-height: 1.1; }
-.pw.cut .pw-txt { opacity: .4; }
-.pw .scribble { position: absolute; inset: 14% 6%; width: 88%; height: 72%; pointer-events: none; }
-.pw .scribble path { fill: none; stroke: var(--marker); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
-.pw .scribble.draw path { stroke-dasharray: 600; stroke-dashoffset: 600; animation: scrib .55s ease-out forwards; }
 .pw.gone { border: 3px dashed rgba(22, 26, 58, .35); }
-.pw-tag { font-size: 22px; font-weight: 700; opacity: .6; }
+.pw-tag { font-size: 22px; font-weight: 700; opacity: .7; text-align: center; }
+.pw-tag small { display: block; font-size: 14px; font-weight: 600; }
 .placa-bar { display: flex; align-items: center; gap: 14px; padding-top: 10px; }
 .placa-help { flex: 1; font-size: 14px; line-height: 1.35; font-weight: 600; opacity: .8; max-width: 52ch; }
 .placa-help b { opacity: 1; }
-.placa-btn { flex: none; min-height: 50px; font-size: 16px; padding: 0 18px; background: var(--ink); color: var(--paper); border-color: var(--ink); box-shadow: 0 4px 0 rgba(0, 0, 0, .35); }
-.placa-wait { font-weight: 700; font-size: 15px; }
-.placa-ready { flex: none; display: grid; justify-items: end; gap: 4px; max-width: 46%; text-align: right; }
-.placa-count { font-size: 13px; font-weight: 600; opacity: .75; }
-.placa-ready .placa-wait { font-size: 14px; }
-.placa-ready .link { color: var(--ink); }
-.placa-undo { color: var(--ink); text-decoration-color: rgba(22, 26, 58, .4); font-size: 14px; padding: 2px 0; }
+.placa-skip { flex: none; display: grid; justify-items: end; max-width: 46%; text-align: right; font-size: 14px; font-weight: 700; }
+.placa-skip .link { color: var(--ink); text-decoration-color: rgba(22, 26, 58, .4); }
 
 .loading { display: grid; place-items: center; min-height: 60dvh; color: var(--on-table-soft); font-weight: 600; }
 

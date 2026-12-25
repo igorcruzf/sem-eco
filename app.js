@@ -96,11 +96,20 @@
     return { total: all.length, done: all.length - missing.length, missing };
   }
 
-  // Cada pessoa é uma bolinha com a inicial: cabe a mesa inteira numa linha.
+  const ONE_LINE = 12; // bolinhas que cabem numa linha
+
+  // Cada pessoa é uma bolinha com a inicial, a mesa inteira numa linha. Se não couber, aparecem primeiro quem adivinha,
+  // você e quem ainda não escreveu, e o resto vira um número. A lista completa está na aba "Mesa".
   function rosterView(st) {
     const clues = st.phase === 'clues';
     const g = giversOf(st);
-    const people = st.players.map((p) => {
+    let shown = st.players;
+    if (shown.length > ONE_LINE) {
+      const place = (p) => (p.id === st.guesserId ? 0 : p.id === st.me ? 1 : clues && p.required && !p.submitted ? 2 : 3);
+      shown = [...shown].sort((a, b) => place(a) - place(b)).slice(0, ONE_LINE - 1);
+    }
+    const hidden = st.players.length - shown.length;
+    const people = shown.map((p) => {
       const guesser = p.id === st.guesserId;
       const done = clues && p.submitted;
       const waits = clues && p.required && !done;
@@ -112,7 +121,7 @@
     const count = clues ? `. ${g.done} de ${g.total} já ${g.done === 1 ? 'escreveu' : 'escreveram'}` : '';
     return `
       <div class="roster">
-        <ul aria-label="Jogadores">${people.join('')}</ul>
+        <ul aria-label="Jogadores">${people.join('')}${hidden ? `<li class="more" aria-label="e mais ${plural(hidden, 'pessoa', 'pessoas')}">+${hidden}</li>` : ''}</ul>
         <p><b>${st.me === st.guesserId ? 'Você' : firstName(guesserOf(st))}</b> adivinha${count}</p>
       </div>`;
   }
@@ -158,7 +167,7 @@
   /** Post-its em grade: aparecem todos de uma vez, do tamanho que couber no palco. */
   function grid(notes) {
     const cols = notes.length === 1 ? 1 : notes.length <= 4 ? 2 : notes.length <= 9 ? 3 : 4;
-    return `<div class="notes${cols === 4 ? ' many' : ''}" style="--cols:${cols};--rows:${Math.ceil(notes.length / cols)}">${notes.join('')}</div>`;
+    return `<div class="notes${cols === 4 ? ' many' : ''}${notes.length > 16 ? ' crowd' : ''}" style="--cols:${cols};--rows:${Math.ceil(notes.length / cols)}">${notes.join('')}</div>`;
   }
 
   function clueNote(c, st, toggle) {
@@ -176,8 +185,14 @@
     });
   }
 
-  const cluesGrid = (st, toggle) => (st.clues && st.clues.length ? grid(st.clues.map((c) => clueNote(c, st, toggle))) : '<p class="hint">Ninguém mandou dica nesta rodada.</p>');
-  const blanks = (n) => grid(Array.from({ length: n }, (_, i) => note('?', '', { tilt: `r${i}`, cls: 'blank done mystery' })));
+  /** As dicas. Com muitas, a lista rola: as que valem vêm antes das cortadas, menos quando dá para tocar nelas. */
+  function cluesGrid(st, toggle) {
+    if (!st.clues || !st.clues.length) return '<p class="hint">Ninguém mandou dica nesta rodada.</p>';
+    const clues = !toggle && st.clues.length > ONE_LINE ? [...st.clues].sort((a, b) => a.canceled - b.canceled) : st.clues;
+    return grid(clues.map((c) => clueNote(c, st, toggle)));
+  }
+  /** As dicas viradas para baixo. Com muita gente, uma só, com a conta. */
+  const blanks = (n) => n > ONE_LINE ? grid([note('?', `${n} dicas`, { tilt: 'r0', cls: 'blank done mystery' })]) : grid(Array.from({ length: n }, (_, i) => note('?', '', { tilt: `r${i}`, cls: 'blank done mystery' })));
 
   const MODES = {
     mesa: { name: 'Na mesa', desc: 'Vocês comparam os celulares, e quem repetiu não mostra a dica.' },
@@ -275,8 +290,8 @@
         </div>
         <div class="block">
           <p class="section-title">${plural(st.players.length, 'pessoa', 'pessoas')} na sala</p>
-          <ul class="people">${st.players
-            .map((p) => `<li class="${p.online && !p.away ? '' : 'off'}"><span class="dot" style="--c:${p.color}">${initial(p.name)}</span>${h(p.name)}<span class="meta">${[p.id === st.me ? 'você' : '', p.id === st.hostId ? 'organiza' : '', p.away ? 'ausente' : p.online ? '' : 'sem conexão'].filter(Boolean).join(', ')}</span></li>`)
+          <ul class="people${st.players.length > ONE_LINE ? ' many-people' : ''}">${st.players
+            .map((p) => `<li class="${p.online && !p.away ? '' : 'off'}"><span class="dot" style="--c:${p.color}">${initial(p.name)}</span><span class="who">${h(p.name)}</span><span class="meta">${[p.id === st.me ? 'você' : '', p.id === st.hostId ? 'organiza' : '', p.away ? 'ausente' : p.online ? '' : 'sem conexão'].filter(Boolean).join(', ')}</span></li>`)
             .join('')}</ul>
         </div>
       </section>

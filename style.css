@@ -220,6 +220,7 @@ button { cursor: pointer; }
 .roster { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 8px; font-size: 14px; line-height: 1.3; color: var(--on-table-soft); }
 .roster ul { display: flex; gap: 4px; max-width: 100%; margin: 0; padding: 3px; list-style: none; }
 .mini { flex: 0 1 auto; width: 24px; min-width: 0; } /* com doze pessoas, encolhem para caber numa linha */
+.roster .more { align-self: center; padding-left: 3px; font-weight: 700; color: var(--on-table); }
 .roster b { color: var(--on-table); }
 .mini .dot { width: 100%; height: auto; aspect-ratio: 1; }
 .dot { width: 24px; height: 24px; border-radius: 50%; background: var(--c); border: 2px solid var(--ink); flex: none; display: grid; place-items: center; font-size: 11px; color: var(--ink); font-weight: 800; }
@@ -383,6 +384,11 @@ button { cursor: pointer; }
 .many { gap: 12px 8px; grid-auto-rows: minmax(46px, 1fr); }
 .many .note { padding: 4px 4px 18px; }
 .many .note .by { left: 4px; right: 4px; bottom: 3px; }
+.many .note.blank .txt { font-size: clamp(11px, calc(130cqw / var(--len)), 20px); }
+/* mais de dezesseis: não cabem todas de uma vez. A lista rola, e a dica continua maior que o nome de quem escreveu */
+.crowd { grid-auto-rows: minmax(60px, 1fr); }
+.crowd .note .txt { font-size: clamp(12px, min(calc(165cqw / var(--len)), 58cqh), 34px); }
+.crowd .note .by { font-size: 11px; }
 button.note { cursor: pointer; font: inherit; }
 button.note:active { transform: rotate(var(--r, 0deg)) scale(.96); }
 .note.dead .txt { opacity: .55; }
@@ -535,7 +541,16 @@ input.slip:focus { outline: none; box-shadow: 0 4px 0 rgba(10, 14, 70, .55), 0 0
 .people li { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 14px; background: rgba(0, 0, 0, .14); font-weight: 700; font-size: 18px; }
 .people .dot { width: 30px; height: 30px; font-size: 14px; }
 .people .meta { margin-left: auto; font-size: 13px; font-weight: 600; color: var(--on-table-soft); }
+.people .who { min-width: 0; overflow-wrap: anywhere; }
 .people li.off { opacity: .5; }
+/* muita gente: duas colunas, e o papel de cada um embaixo do nome */
+.many-people { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.many-people li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 9px; padding: 6px 9px; font-size: 16px; line-height: 1.2; }
+.many-people .dot { grid-row: 1 / span 2; align-self: center; }
+.many-people .who { align-self: center; grid-row: 1 / span 2; }
+.many-people .who:not(:has(+ .meta:empty)) { grid-row: 1; }
+.many-people .meta { margin: 0; grid-column: 2; font-size: 12px; }
+.many-people .meta:empty { display: none; }
 .section-title { font-size: 15px; font-weight: 700; color: var(--on-table-soft); margin-bottom: 10px; }
 
 .banner { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; padding: 2px 14px; border-radius: 14px; background: rgba(255, 59, 48, .18); border: 2px solid rgba(255, 59, 48, .6); font-size: 15px; }

@@ -12,6 +12,8 @@ function table(names, options = { mode: 'mesa' }) {
   const events = [];
   let ts = 0;
   let seq = 0;
+  let last = null;
+  let seen = -1;
   const push = (type, by, data) => {
     const ev = { id: `ev${String(++seq).padStart(4, '0')}`, ts: ++ts, by, type, data };
     events.push(ev);
@@ -20,6 +22,7 @@ function table(names, options = { mode: 'mesa' }) {
       events.pop();
       throw new Error(d.rejected.get(ev.id));
     }
+    [last, seen] = [d, events.length];
     return d;
   };
   const ids = names.map((n) => n.toLowerCase());
@@ -31,7 +34,8 @@ function table(names, options = { mode: 'mesa' }) {
     // como o app: toda ação leva o `step` que a pessoa está vendo
     act: (by, type, data) => push(type, by, type.startsWith('$') ? data : { step: t.st.step, ...data }),
     get d() {
-      return Salas.derive(GAME, events);
+      if (seen !== events.length) [last, seen] = [Salas.derive(GAME, events), events.length]; // com mesa cheia, refazer a cada consulta demora
+      return last;
     },
     get st() {
       return t.d.state;
@@ -355,4 +359,42 @@ test('quem organiza encerra antes: a carta em andamento não conta, a que já te
 test('mudar a lista de palavras muda a versão do jogo', () => {
   assert.equal(definition(WORDS).version, definition([...WORDS]).version);
   assert.notEqual(definition(WORDS).version, definition(WORDS.slice(1)).version);
+});
+
+/** Joga até o fim, sempre acertando, e diz quem adivinhou em cada carta. */
+function playOut(t) {
+  const turns = [];
+  while (t.st.phase !== 'end') {
+    const g = t.st.guesserId;
+    turns.push(g);
+    everyoneWrites(t);
+    assert.equal(t.st.clues.length, t.givers().length, 'uma dica de cada um');
+    if (t.st.mode === 'online') t.act(t.givers()[0], 'show');
+    if (t.st.mode === 'online') t.act(g, 'guess', { text: t.st.card[1] });
+    else t.act(g, 'judge', { outcome: 'correct' });
+    t.act(t.givers()[0], 'next');
+  }
+  return turns;
+}
+const crowd = (n) => Array.from({ length: n }, (_, i) => `Pessoa${i}`);
+
+for (const mode of ['mesa', 'online']) {
+  test(`sem limite de pessoas: partida inteira com 30, ${mode}`, () => {
+    const t = table(crowd(30), { mode });
+    assert.equal(t.d.roster.active().length, 30);
+    t.act('pessoa0', 'start');
+    assert.equal(t.st.perPlayer, 1);
+    const turns = playOut(t);
+    assert.equal(t.st.success, 13);
+    assert.equal(new Set(turns).size, 13, 'ninguém adivinha duas vezes');
+  });
+}
+
+test('com mais gente que cartas, a partida seguinte continua de onde a vez parou', () => {
+  const t = table(crowd(20));
+  t.act('pessoa0', 'start');
+  const first = playOut(t);
+  t.act('pessoa0', 'restart');
+  const second = playOut(t);
+  assert.equal(new Set([...first, ...second].slice(0, 20)).size, 20, 'todo mundo adivinha antes de alguém repetir');
 });

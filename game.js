@@ -14,8 +14,7 @@
 
   const CARDS_PER_GAME = 13;
   const MIN_PLAYERS = 3;
-  const MAX_PLAYERS = 12;
-  const RULES = 3;
+  const RULES = 4;
   const ROUND_PHASES = ['pick', 'clues', 'review', 'guess'];
   const COLORS = ['#FFD84D', '#7FE3B8', '#FF9CC2', '#8FCBFF', '#FFB36B', '#C7A6FF', '#B6E86A', '#FF8C7A', '#6FE0E8', '#F2C2FF', '#E8D9A0', '#A8F0D8'];
 
@@ -68,6 +67,7 @@
   // ---------- passos do jogo ----------
 
   function startGame(st, words, ctx) {
+    const again = st.history.length > 0;
     const pool = ctx.shuffle(words);
     st.deck = [];
     for (let i = 0; i < CARDS_PER_GAME; i++) st.deck.push(pool.slice(i * 5, i * 5 + 5));
@@ -77,7 +77,9 @@
     st.history = [];
     st.early = false;
     const people = present(ctx);
-    st.guesserId = people[ctx.randomInt(people.length)].id;
+    // Com mais gente que cartas, nem todo mundo adivinha numa partida: a seguinte continua de onde a vez parou.
+    if (again && people.length > CARDS_PER_GAME) st.guesserId = nextGuesser(st, ctx, false);
+    else st.guesserId = people[ctx.randomInt(people.length)].id;
     startRound(st, ctx, true);
   }
 
@@ -211,7 +213,7 @@
       // suba RULES quando mudar o resultado de algum evento (celulares com versões diferentes
       // divergiriam). Mudar as palavras também muda a versão, sozinho.
       version: RULES * 100000 + bankPrint(words),
-      maxPlayers: MAX_PLAYERS,
+      // sem maxPlayers: entra quem quiser
 
       setup(options) {
         return {
@@ -449,7 +451,7 @@
     return view;
   }
 
-  const api = { definition, viewFor, GameError, stem, CARDS_PER_GAME, MIN_PLAYERS, MAX_PLAYERS };
+  const api = { definition, viewFor, GameError, stem, CARDS_PER_GAME, MIN_PLAYERS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SemEcoGame = api;
 })(typeof window !== 'undefined' ? window : globalThis);

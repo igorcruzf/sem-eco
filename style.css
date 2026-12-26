@@ -176,6 +176,11 @@ button { cursor: pointer; }
   box-shadow: 0 6px 0 var(--table-deep);
 }
 .home-form { gap: 16px; }
+/* o avatar da pessoa, embaixo do nome e do botão de entrar */
+.avatar-box { margin-top: 16px; padding: 12px 16px; }
+.avatar-face { border-radius: 50%; overflow: hidden; background: #8FCBFF; }
+.avatar-text b { font-size: 17px; line-height: 1.25; }
+.avatar-go { font-weight: 700; font-size: 15px; }
 .err { color: #C4261C; font-weight: 600; font-size: 15px; }
 
 .howto { margin-top: 26px; color: var(--on-table-soft); }
@@ -219,12 +224,18 @@ button { cursor: pointer; }
 
 .roster { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 8px; font-size: 14px; line-height: 1.3; color: var(--on-table-soft); }
 .roster ul { display: flex; gap: 4px; max-width: 100%; margin: 0; padding: 3px; list-style: none; }
-.mini { flex: 0 1 auto; width: 24px; min-width: 0; } /* com doze pessoas, encolhem para caber numa linha */
+.mini { flex: 0 1 auto; width: 31px; min-width: 0; } /* com doze pessoas, encolhem para caber numa linha */
 .roster .more { align-self: center; padding-left: 3px; font-weight: 700; color: var(--on-table); }
 .roster b { color: var(--on-table); }
 .mini .dot { width: 100%; height: auto; aspect-ratio: 1; }
-.dot { width: 24px; height: 24px; border-radius: 50%; background: var(--c); border: 2px solid var(--ink); flex: none; display: grid; place-items: center; font-size: 11px; color: var(--ink); font-weight: 800; }
-.mini.pending .dot { opacity: .45; }
+/* o rosto do avatar, com a cor da pessoa em volta */
+.dot { position: relative; width: 24px; height: 24px; padding: 1.5px; border-radius: 50%; background: var(--c); border: 2px solid var(--ink); flex: none; display: grid; place-items: center; font-size: 11px; color: var(--ink); font-weight: 800; }
+/* já fez a parte dela: o ✓ fica no canto, e o rosto continua à vista */
+.tick { position: absolute; right: -5px; bottom: -5px; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--ink); background: var(--go); color: var(--ink); font-size: 11px; font-style: normal; font-weight: 900; line-height: 1; }
+.mini.pending .dot { opacity: .62; }
+/* mesa cheia: a bolinha encolhe, e o rosto fica com quase tudo */
+.roster ul:has(> :nth-child(9)) .dot { padding: .5px; border-width: 1.5px; }
+.roster ul:has(> :nth-child(9)) .tick { right: -4px; bottom: -4px; width: 14px; height: 14px; border-width: 1px; }
 .mini.off .dot { opacity: .3; border-style: dashed; }
 .mini.guesser .dot { box-shadow: 0 0 0 3px var(--paper); }
 .mini.me .dot { outline: 2px solid var(--go); outline-offset: 2px; }
@@ -538,8 +549,8 @@ input.slip:focus { outline: none; box-shadow: 0 4px 0 rgba(10, 14, 70, .55), 0 0
 .code-tiles span:nth-child(odd) { transform: rotate(-2deg); }
 .code-tiles span:nth-child(even) { transform: rotate(2deg); }
 .people { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
-.people li { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 14px; background: rgba(0, 0, 0, .14); font-weight: 700; font-size: 18px; }
-.people .dot { width: 30px; height: 30px; font-size: 14px; }
+.people li { display: flex; align-items: center; gap: 12px; padding: 6px 12px 6px 8px; border-radius: 14px; background: rgba(0, 0, 0, .14); font-weight: 700; font-size: 18px; }
+.people .dot { width: 38px; height: 38px; font-size: 16px; }
 .people .meta { margin-left: auto; font-size: 13px; font-weight: 600; color: var(--on-table-soft); }
 .people .who { min-width: 0; overflow-wrap: anywhere; }
 .people li.off { opacity: .5; }
@@ -629,7 +640,7 @@ input.slip:focus { outline: none; box-shadow: 0 4px 0 rgba(10, 14, 70, .55), 0 0
 }
 @keyframes placa-in { from { opacity: 0; } }
 .placa-top { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
-.placa-top .dot { width: 28px; height: 28px; font-size: 13px; background: var(--paper); }
+.placa-top .dot { width: 34px; height: 34px; font-size: 15px; background: var(--paper); }
 .placa-for { margin-left: auto; font-weight: 600; opacity: .7; }
 .placa-words { display: grid; gap: 10px; min-height: 0; }
 .placa-words.n2 { grid-template-columns: 1fr 1fr; }

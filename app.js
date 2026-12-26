@@ -5,10 +5,11 @@
 
   const ROUND_PHASES = ['pick', 'clues', 'review', 'guess'];
 
-  const { S, $app, h, plural, list, initial, ask, toast, act, render, isHost, trocaBtn, resumeBox, homeForm, start } = Base.game({
+  const { S, $app, h, plural, list, ask, toast, act, render, isHost, trocaBtn, resumeBox, homeForm, avatarBox, faceOf, start } = Base.game({
     game: SemEcoGame.definition(SEMECO_WORDS),
     title: 'Sem eco',
     live: [...ROUND_PHASES, 'result'],
+    avatar: true,
     view: (cur, online) => SemEcoGame.viewFor(cur.state, cur.me, cur.roster, online),
     own: () => ({ turn: '', pickSel: null, seenDead: new Set() }),
     options: () => ({ mode: S.createMode }),
@@ -98,7 +99,7 @@
 
   const ONE_LINE = 12; // bolinhas que cabem numa linha
 
-  // Cada pessoa é uma bolinha com a inicial, a mesa inteira numa linha. Se não couber, aparecem primeiro quem adivinha,
+  // Cada pessoa é uma bolinha com o rosto do avatar, a mesa inteira numa linha. Se não couber, aparecem primeiro quem adivinha,
   // você e quem ainda não escreveu, e o resto vira um número. A lista completa está na aba "Mesa".
   function rosterView(st) {
     const clues = st.phase === 'clues';
@@ -116,7 +117,7 @@
       const doing = guesser ? ', adivinha' : p.away ? ', ausente' : done ? ', já escreveu' : waits ? ', escrevendo' : '';
       const label = h(`${p.name}${p.id === st.me ? ' (você)' : ''}${doing}`);
       const cls = ['mini', guesser && 'guesser', !p.online && 'off', waits && 'pending', p.id === st.me && 'me'].filter(Boolean).join(' ');
-      return `<li class="${cls}" title="${label}" aria-label="${label}"><span class="dot" style="--c:${p.color}">${done ? '✓' : initial(p.name)}</span></li>`;
+      return `<li class="${cls}" title="${label}" aria-label="${label}"><span class="dot" style="--c:${p.color}">${faceOf(p)}${done ? '<i class="tick">✓</i>' : ''}</span></li>`;
     });
     const count = clues ? `. ${g.done} de ${g.total} já ${g.done === 1 ? 'escreveu' : 'escreveram'}` : '';
     return `
@@ -240,7 +241,7 @@
     return `
       <div class="placa-wrap" style="--c:${me.color}">
         <div class="placa">
-          <div class="placa-top"><span class="dot">${initial(me.name)}</span>${h(me.name)}<span class="placa-for">dica para ${name}</span></div>
+          <div class="placa-top"><span class="dot">${faceOf(me)}</span>${h(me.name)}<span class="placa-for">dica para ${name}</span></div>
           <div class="placa-words n${Math.max(1, mine.length)}">${words.join('') || '<div class="pw gone"><span class="pw-tag">Você ficou sem dica nesta rodada</span></div>'}</div>
           <div class="placa-bar"><p class="placa-help">${help}</p>${skipView(st, 'placa-skip')}</div>
         </div>
@@ -272,6 +273,7 @@
       </header>
       ${resumeBox()}
       ${homeForm(`<div class="field"><span>Como vão jogar</span>${modePicker(S.createMode, 'createMode')}</div>`)}
+      ${avatarBox()}
       <details class="howto"><summary>Como se joga</summary>${rules(true)}</details>
       <a class="igoteca-link" href="https://igorcruzf.github.io/">Mais jogos na <b>Igoteca</b></a>`;
   }
@@ -291,7 +293,7 @@
         <div class="block">
           <p class="section-title">${plural(st.players.length, 'pessoa', 'pessoas')} na sala</p>
           <ul class="people${st.players.length > ONE_LINE ? ' many-people' : ''}">${st.players
-            .map((p) => `<li class="${p.online && !p.away ? '' : 'off'}"><span class="dot" style="--c:${p.color}">${initial(p.name)}</span><span class="who">${h(p.name)}</span><span class="meta">${[p.id === st.me ? 'você' : '', p.id === st.hostId ? 'organiza' : '', p.away ? 'ausente' : p.online ? '' : 'sem conexão'].filter(Boolean).join(', ')}</span></li>`)
+            .map((p) => `<li class="${p.online && !p.away ? '' : 'off'}"><span class="dot" style="--c:${p.color}">${faceOf(p)}</span><span class="who">${h(p.name)}</span><span class="meta">${[p.id === st.me ? 'você' : '', p.id === st.hostId ? 'organiza' : '', p.away ? 'ausente' : p.online ? '' : 'sem conexão'].filter(Boolean).join(', ')}</span></li>`)
             .join('')}</ul>
         </div>
       </section>
